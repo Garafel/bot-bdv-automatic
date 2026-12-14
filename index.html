@@ -77,7 +77,7 @@
   <div class="card">
     <h1>🔐 BDV Auto — <span style="color:var(--acc)">Panel del Manager</span></h1>
     <input type="password" id="pass" placeholder="Contraseña del manager" autocomplete="current-password">
-    <button class="btn-wake" style="padding:11px" onclick="login()">Entrar</button>
+    <button class="btn-wake" style="padding:11px" id="btn-login">Entrar</button>
     <div class="err" id="login-err"></div>
   </div>
 </div>
@@ -90,7 +90,7 @@
     <div class="pill">Dispositivos: <b id="n-dev">0</b></div>
     <div class="pill">APK OTA: <b id="apk-pill">ninguna</b></div>
     <div class="spacer"></div>
-    <button class="btn-out" onclick="logout()">Salir</button>
+    <button class="btn-out" id="btn-logout">Salir</button>
   </div>
 
   <div class="wrap">
@@ -117,9 +117,9 @@
             <div class="k">Automática</div><div id="bcv-auto">—</div>
           </div>
           <div class="row">
-            <input type="number" id="rate" step="0.01" placeholder="Manual (Bs/USD)">
-            <button class="btn-wake" onclick="setRate()">Fijar manual</button>
-            <button class="btn-ghost" onclick="setRate(0)">Usar automática</button>
+            <input type="text" inputmode="decimal" id="rate" placeholder="Manual (Bs/USD)" style="width:155px">
+            <button class="btn-wake" id="btn-rate-set">Fijar manual</button>
+            <button class="btn-ghost" id="btn-rate-auto">Usar automática</button>
           </div>
           <div class="note">La tasa manual tiene prioridad; la automática se consulta a ve.dolarapi.com cada 15 min. La app usa esta tasa para calcular el monto en modo Auto.</div>
         </div>
@@ -137,8 +137,8 @@
           </div>
           <div class="row" style="margin-top:8px">
             <input type="file" id="apk-file" accept=".apk">
-            <button class="btn-upd" onclick="uploadApk()">Publicar APK</button>
-            <button class="btn-ghost" onclick="delApk()">Quitar</button>
+            <button class="btn-upd" id="btn-apk-upload">Publicar APK</button>
+            <button class="btn-ghost" id="btn-apk-del">Quitar</button>
           </div>
           <div class="note">Debe firmarse con la MISMA clave (firma\BDVAuto.keystore) para que los teléfonos actualicen sin desinstalar. El comando <b>UPDATE</b> o la apertura de la app buscará esta actualización.</div>
         </div>
@@ -155,8 +155,8 @@
     <div class="card">
       <h2>📜 Logs del dispositivo</h2>
       <div class="row" style="margin-bottom:10px">
-        <select id="log-dev" class="sel" onchange="cargarLogs()"><option value="">— elige dispositivo —</option></select>
-        <button class="btn-ghost" onclick="cargarLogs()">Refrescar</button>
+        <select id="log-dev" class="sel"><option value="">— elige dispositivo —</option></select>
+        <button class="btn-ghost" id="btn-logs-refresh">Refrescar</button>
       </div>
       <div class="logs" id="logs">Sin logs todavía. La app envía sus logs automáticamente durante las carreras.</div>
     </div>
@@ -166,38 +166,59 @@
 <script>
 const API = '';
 let token = localStorage.getItem('bdv_token') || '';
-let ultimoEstado = null;
 let logDevActual = '';
+let rateDirty = false;
+let syncSeq = 0;
+let timerRefresco = null;
+const montosGuardados = {};
 
 function h(extra) { return Object.assign({ 'Authorization': 'Bearer ' + token }, extra || {}); }
 
-async function login() {
-  const pass = document.getElementById('pass').value;
-  const r = await fetch(API + '/panel/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pass }) });
-  if (r.ok) {
-    const j = await r.json();
-    token = j.token; localStorage.setItem('bdv_token', token);
-    iniciar();
-  } else document.getElementById('login-err').textContent = 'Contraseña incorrecta';
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
 
-function logout() { localStorage.removeItem('bdv_token'); location.reload(); }
+async function login() {
+  const errEl = document.getElementById('login-err');
+  errEl.textContent = '';
+  const pass = document.getElementById('pass').value;
+  const r = await fetch(API + '/panel/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pass })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok && j.token) {
+    token = j.token;
+    localStorage.setItem('bdv_token', token);
+    iniciar();
+  } else {
+    errEl.textContent = j.error || 'Contraseña incorrecta';
+  }
+}
+
+function logout() {
+  if (timerRefresco) clearInterval(timerRefresco);
+  localStorage.removeItem('bdv_token');
+  location.reload();
+}
 
 function iniciar() {
   document.getElementById('login').classList.add('hidden');
   document.getElementById('panel').classList.remove('hidden');
-  refrescar(); setInterval(refrescar, 2500);
+  refrescar();
+  if (!timerRefresco) timerRefresco = setInterval(refrescar, 2500);
 }
 
 async function refrescar() {
   if (!token) return;
+  const seq = ++syncSeq;
   try {
     const r = await fetch(API + '/panel/api/state', { headers: h() });
     if (r.status === 401) { logout(); return; }
     if (!r.ok) return;
     const s = await r.json();
-    ultimoEstado = s;
+    if (seq !== syncSeq) return;
     pintar(s);
   } catch (_) {}
 }
@@ -213,59 +234,85 @@ function hace(ms) {
 function pintar(s) {
   document.getElementById('bcv').textContent = s.bcv > 0 ? s.bcv.toFixed(4) : '—';
   document.getElementById('bcv-src').textContent = s.manualRate > 0 ? '(manual)' : '(auto)';
-  document.getElementById('bcv-auto').textContent = (s.bcv > 0 && s.manualRate === 0) ? s.bcv.toFixed(4) : (s.manualRate > 0 ? s.bcv.toFixed(4) + ' (manual)' : 'sin datos');
+  document.getElementById('bcv-auto').textContent = (s.bcv > 0 && s.manualRate === 0)
+    ? s.bcv.toFixed(4)
+    : (s.manualRate > 0 ? s.bcv.toFixed(4) + ' (manual)' : 'sin datos');
   document.getElementById('n-dev').textContent = Object.keys(s.devices).length;
   document.getElementById('apk-pill').textContent = s.apk ? 'v' + (s.apk.versionName || s.apk.versionCode) : 'ninguna';
-  document.getElementById('rate').value = s.manualRate > 0 ? s.manualRate : '';
+
+  const rateEl = document.getElementById('rate');
+  if (!rateDirty && document.activeElement !== rateEl) {
+    rateEl.value = s.manualRate > 0 ? s.manualRate : '';
+  }
+
   document.getElementById('apk-meta').innerHTML = s.apk
-    ? `<div class="k">Publicada</div><div>v${s.apk.versionName || s.apk.versionCode} · ${(s.apk.size / 1024).toFixed(0)} KB · ${hace(s.apk.uploadedAt)}</div>`
+    ? `<div class="k">Publicada</div><div>v${esc(s.apk.versionName || s.apk.versionCode)} · ${(s.apk.size / 1024).toFixed(0)} KB · ${hace(s.apk.uploadedAt)}</div>`
     : '<div class="k">Publicada</div><div>ninguna</div>';
 
-  // dispositivos
+  const active = document.activeElement;
+  const focusedMontoId = (active && active.matches && active.matches('input[data-monto-id]'))
+    ? active.dataset.montoId
+    : null;
+
   const tb = document.getElementById('devices');
   const devs = Object.values(s.devices).sort((a, b) => b.lastSeen - a.lastSeen);
-  if (!devs.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--mut)">Aún no hay dispositivos. Instala la APK apuntando a este host y ábrela: aparecerá aquí sola.</td></tr>'; }
-  else tb.innerHTML = devs.map(d => {
-    const st = d.lastStatus || {};
-    const running = st.running;
-    const reportando = !!d.reportando;
-    const modelo = d.modelo || d.id;
-    return `<tr>
-      <td><div class="dev-id">${esc(modelo)}</div>
-          <div class="sub">ID: ${esc(d.androidId || d.id)}</div>
-          <div class="sub">app v${esc(d.appVersion || '?')} (${d.appVersionCode || '?'}) · último reporte ${hace(d.lastSeen)}</div>
-          ${d.pendingCommand ? '<div class="sub" style="color:var(--warn)">⏳ orden pendiente: ' + esc(d.pendingCommand.command) + '</div>' : ''}
-          ${d.lastCommandAt ? '<div class="sub">última orden ' + hace(d.lastCommandAt) + '</div>' : ''}
-      </td>
-      <td>
-        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
-        <span class="badge ${reportando ? 'b-acc' : 'b-bad'}" style="margin-left:4px">${reportando ? '🟢 reportando' : '🔴 sin reporte ≥3 min'}</span>
-        ${reportando ? '' : '<div class="sub" style="color:var(--bad)">funciones desactivadas por falta de reporte</div>'}
-        ${d.reason ? `<div class="sub" style="color:var(--bad)">${esc(d.reason)}</div>` : ''}
-        <div style="margin-top:6px"><button class="btn-ghost" style="padding:4px 10px;font-size:11px" onclick="toggleAllow('${esc(d.id)}', ${!d.allowed})">${d.allowed ? 'Revocar' : 'Permitir'}</button></div>
-      </td>
-      <td>
-        <span class="badge ${running ? 'b-warn' : 'b-ok'}">${running ? '🟢 EN CARRERA' : '⚪ inactiva'}</span>
-        <div class="sub">pantalla: ${esc(st.screen || '—')}</div>
-        <div class="sub">monto: ${st.monto ? st.monto + ' USD' : '—'}</div>
-        ${st.details ? `<div class="sub">${esc(st.details)}</div>` : ''}
-      </td>
-      <td>
-        <div class="actions">
-          <button class="btn-start" onclick="startDev('${esc(d.id)}')">▶ START</button>
-          <button class="btn-stop" onclick="comando('${esc(d.id)}', 'STOP')">⏹ STOP</button>
-          <button class="btn-wake" onclick="comando('${esc(d.id)}', 'WAKE')">💡 WAKE</button>
-          <button class="btn-upd" onclick="comando('${esc(d.id)}', 'UPDATE')">⬆ UPDATE</button>
-        </div>
-        <div class="monto-box">
-          <input type="number" id="monto-${btoa(unescape(encodeURIComponent(d.id))).replace(/=/g, '')}" step="1" min="0" max="500" placeholder="USD (0=auto)">
-          <span class="sub">máx 500 · 0/vacío = cálculo automático</span>
-        </div>
-      </td>
-    </tr>`;
-  }).join('');
+  if (!devs.length) {
+    tb.innerHTML = '<tr><td colspan="4" style="color:var(--mut)">Aún no hay dispositivos. Instala la APK apuntando a este host y ábrela: aparecerá aquí sola.</td></tr>';
+  } else {
+    tb.innerHTML = devs.map(d => {
+      const st = d.lastStatus || {};
+      const running = st.running;
+      const reportando = !!d.reportando;
+      const modelo = d.modelo || d.id;
+      const valMonto = montosGuardados[d.id] ?? '';
+      return `<tr>
+        <td><div class="dev-id">${esc(modelo)}</div>
+            <div class="sub">ID: ${esc(d.androidId || d.id)}</div>
+            <div class="sub">app v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · último reporte ${hace(d.lastSeen)}</div>
+            ${d.pendingCommand ? '<div class="sub" style="color:var(--warn)">⏳ orden pendiente: ' + esc(d.pendingCommand.command) + '</div>' : ''}
+            ${d.lastCommandAt ? '<div class="sub">última orden ' + hace(d.lastCommandAt) + '</div>' : ''}
+        </td>
+        <td>
+          <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+          <span class="badge ${reportando ? 'b-acc' : 'b-bad'}" style="margin-left:4px">${reportando ? '🟢 reportando' : '🔴 sin reporte ≥3 min'}</span>
+          ${reportando ? '' : '<div class="sub" style="color:var(--bad)">funciones desactivadas por falta de reporte</div>'}
+          ${d.reason ? `<div class="sub" style="color:var(--bad)">${esc(d.reason)}</div>` : ''}
+          <div style="margin-top:6px">
+            <button class="btn-ghost" style="padding:4px 10px;font-size:11px" data-action="toggle-allow" data-id="${esc(d.id)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
+          </div>
+        </td>
+        <td>
+          <span class="badge ${running ? 'b-warn' : 'b-ok'}">${running ? '🟢 EN CARRERA' : '⚪ inactiva'}</span>
+          <div class="sub">pantalla: ${esc(st.screen || '—')}</div>
+          <div class="sub">monto: ${st.monto ? esc(st.monto) + ' USD' : '—'}</div>
+          ${st.details ? `<div class="sub">${esc(st.details)}</div>` : ''}
+        </td>
+        <td>
+          <div class="actions">
+            <button class="btn-start" data-action="START" data-id="${esc(d.id)}">▶ START</button>
+            <button class="btn-stop" data-action="STOP" data-id="${esc(d.id)}">⏹ STOP</button>
+            <button class="btn-wake" data-action="WAKE" data-id="${esc(d.id)}">💡 WAKE</button>
+            <button class="btn-upd" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
+          </div>
+          <div class="monto-box">
+            <input type="number" data-monto-id="${esc(d.id)}" value="${esc(valMonto)}" step="1" min="0" max="500" placeholder="USD (0=auto)">
+            <span class="sub">máx 500 · 0/vacío = cálculo automático</span>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
 
-  // selector de logs
+    if (focusedMontoId !== null) {
+      const inputs = tb.querySelectorAll('input[data-monto-id]');
+      for (const inp of inputs) {
+        if (inp.dataset.montoId === focusedMontoId) {
+          inp.focus();
+          break;
+        }
+      }
+    }
+  }
+
   const sel = document.getElementById('log-dev');
   const ids = devs.map(d => d.id);
   if (sel.dataset.filled !== JSON.stringify(ids)) {
@@ -275,10 +322,9 @@ function pintar(s) {
   }
   if (logDevActual && sel.value && sel.value !== logDevActual) logDevActual = sel.value;
 
-  // eventos
   const mapTipo = { compra: 'COMPRA', comando: 'ORDEN', dispositivo: 'EQUIPO', 'primer-paso': 'PASO 1', sistema: 'SISTEMA' };
   document.getElementById('eventos').innerHTML = s.eventos.length
-    ? s.eventos.map(e => `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="t t-${e.tipo}">${mapTipo[e.tipo] || e.tipo}</span><div>${esc(descEvento(e))}</div></div>`).join('')
+    ? s.eventos.map(e => `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="t t-${esc(e.tipo)}">${esc(mapTipo[e.tipo] || e.tipo)}</span><div>${esc(descEvento(e))}</div></div>`).join('')
     : '<div class="ev"><time>—</time>Sin eventos todavía.</div>';
 }
 
@@ -288,32 +334,58 @@ function descEvento(e) {
   return `${e.deviceId || 'servidor'}: ${e.data.info || JSON.stringify(e.data)}`;
 }
 
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function montoInput(id) {
-  const el = document.getElementById('monto-' + btoa(unescape(encodeURIComponent(id))).replace(/=/g, ''));
-  const v = parseFloat(el ? el.value : '');
+function obtenerMonto(id) {
+  const v = parseFloat(montosGuardados[id] ?? '');
   return isFinite(v) && v > 0 ? Math.min(v, 500) : 0;
 }
-async function startDev(id) { return comando(id, 'START', montoInput(id)); }
 
 async function comando(id, cmd, monto) {
-  const r = await fetch(API + '/panel/api/command', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 }) });
+  const r = await fetch(API + '/panel/api/command', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 })
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error');
   refrescar();
 }
 
 async function toggleAllow(id, allowed) {
-  const reason = allowed ? '' : (prompt('Motivo del bloqueo (se muestra en la app):', 'Acceso revocado por el administrador') || 'Acceso revocado por el administrador');
-  const r = await fetch(API + '/panel/api/allow', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, allowed, reason }) });
+  const reason = allowed
+    ? ''
+    : (prompt('Motivo del bloqueo (se muestra en la app):', 'Acceso revocado por el administrador') || 'Acceso revocado por el administrador');
+  const r = await fetch(API + '/panel/api/allow', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, allowed, reason })
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error');
   refrescar();
 }
 
 async function setRate(v) {
-  const rate = v === 0 ? 0 : parseFloat(document.getElementById('rate').value);
-  await fetch(API + '/panel/api/rate', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ rate: rate || 0 }) });
+  let rate = 0;
+  if (v !== 0) {
+    const raw = document.getElementById('rate').value.trim().replace(',', '.');
+    rate = parseFloat(raw);
+    if (!isFinite(rate) || rate <= 0) {
+      alert('Ingresa una tasa válida mayor a 0 (ej: 52.50)');
+      return;
+    }
+  }
+  syncSeq++;
+  const r = await fetch(API + '/panel/api/rate', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ rate })
+  });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    alert(j.error || 'No se pudo guardar la tasa');
+    return;
+  }
+  rateDirty = false;
   refrescar();
 }
 
@@ -324,7 +396,14 @@ async function uploadApk() {
   if (!vc) return alert('Indica el versionCode de la APK (debe ser mayor que el instalado)');
   const buf = await f.arrayBuffer();
   const r = await fetch(API + '/panel/api/apk', {
-    method: 'POST', headers: h({ 'X-Filename': f.name, 'X-Version-Code': vc, 'X-Version-Name': document.getElementById('apk-vn').value, 'X-Changelog': document.getElementById('apk-cl').value }), body: buf
+    method: 'POST',
+    headers: h({
+      'X-Filename': f.name,
+      'X-Version-Code': String(vc),
+      'X-Version-Name': document.getElementById('apk-vn').value,
+      'X-Changelog': document.getElementById('apk-cl').value
+    }),
+    body: buf
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error al subir');
@@ -341,15 +420,50 @@ async function cargarLogs() {
   const id = document.getElementById('log-dev').value;
   logDevActual = id;
   const el = document.getElementById('logs');
-  if (!id) { el.textContent = 'Sin logs todavía. La app envía sus logs automáticamente durante las carreras.'; return; }
+  if (!id) {
+    el.textContent = 'Sin logs todavía. La app envía sus logs automáticamente durante las carreras.';
+    return;
+  }
   const r = await fetch(API + '/panel/api/logs?deviceId=' + encodeURIComponent(id), { headers: h() });
   const j = await r.json().catch(() => ({ logs: [] }));
   el.textContent = (j.logs || []).join('\n') || 'Sin logs para este dispositivo.';
 }
 
-// Auto-login si hay token guardado
+document.getElementById('btn-login').addEventListener('click', login);
+document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+document.getElementById('btn-logout').addEventListener('click', logout);
+document.getElementById('rate').addEventListener('input', () => { rateDirty = true; });
+document.getElementById('rate').addEventListener('keydown', e => { if (e.key === 'Enter') setRate(); });
+document.getElementById('btn-rate-set').addEventListener('click', () => setRate());
+document.getElementById('btn-rate-auto').addEventListener('click', () => setRate(0));
+document.getElementById('btn-apk-upload').addEventListener('click', uploadApk);
+document.getElementById('btn-apk-del').addEventListener('click', delApk);
+document.getElementById('log-dev').addEventListener('change', cargarLogs);
+document.getElementById('btn-logs-refresh').addEventListener('click', cargarLogs);
+
+const devicesTbody = document.getElementById('devices');
+devicesTbody.addEventListener('input', (e) => {
+  const inp = e.target.closest('input[data-monto-id]');
+  if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
+});
+devicesTbody.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const action = btn.dataset.action;
+  if (action === 'toggle-allow') {
+    toggleAllow(id, btn.dataset.nextAllowed === '1');
+  } else if (action === 'START') {
+    comando(id, 'START', obtenerMonto(id));
+  } else if (['STOP', 'WAKE', 'UPDATE'].includes(action)) {
+    comando(id, action, 0);
+  }
+});
+
 if (token) {
-  fetch(API + '/panel/api/state', { headers: h() }).then(r => { if (r.ok) iniciar(); else logout(); }).catch(() => {});
+  fetch(API + '/panel/api/state', { headers: h() })
+    .then(r => { if (r.ok) iniciar(); else logout(); })
+    .catch(() => {});
 }
 </script>
 </body>
