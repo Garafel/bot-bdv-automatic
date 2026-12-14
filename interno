@@ -10,7 +10,7 @@ services:
         sync: false
       - key: AUTO_APPROVE
         value: "true"
-{
+
   "name": "bdv-auto-manager",
   "version": "1.0.0",
   "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
