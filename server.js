@@ -614,4 +614,296 @@ const server = http.createServer(async (req, res) => {
       }
       return enviarJson(res, 200, {
         hasUpdate: false,
-        latestVersionCode:
+        latestVersionCode: versionCode,
+        latestVersionName: '',
+        downloadUrl: '/api/update/download',
+        changelog: '',
+      });
+    }
+
+    if (req.method === 'GET' && ruta === '/api/update/download') {
+      const meta = leerMetaApk();
+      if (!meta) return enviarJson(res, 404, { error: 'No hay APK publicada' });
+      const archivo = path.join(APK_DIR, path.basename(meta.filename));
+      if (!fs.existsSync(archivo)) return enviarJson(res, 404, { error: 'Archivo APK no encontrado' });
+      const stat = fs.statSync(archivo);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Length': stat.size,
+        'Content-Disposition': `attachment; filename="${path.basename(archivo)}"`,
+      });
+      fs.createReadStream(archivo).pipe(res);
+      return;
+    }
+
+    // ----------------------- Panel del MANAGER ----------------------------
+    if (req.method === 'GET' && (ruta === '/' || ruta === '/index.html')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      let html;
+      try {
+        html = fs.readFileSync(PANEL_FILE);
+      } catch (_) {
+        html = Buffer.from(
+          '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<title>BDV Auto — Manager</title><style>body{background:#0b1220;color:#e8eefc;' +
+          "font-family:system-ui,sans-serif;padding:40px}h1{font-size:20px;margin-bottom:12px}" +
+          'code{background:#18233a;padding:2px 6px;border-radius:6px}</style></head><body>' +
+          '<h1>BDV Auto — Host Manager funcionando ✅</h1>' +
+          '<p>El servidor esta activo, pero falta el panel completo: sube ' +
+          '<code>public/index.html</code> al repositorio y vuelve a desplegar.</p></body></html>'
+        );
+      }
+      return res.end(html);
+    }
+
+    if (req.method === 'POST' && ruta === '/panel/api/login') {
+      const ip = obtenerIp(req);
+      if (estaBloqueadoLogin(ip)) {
+        return enviarJson(res, 429, { error: 'Demasiados intentos fallidos. Intenta nuevamente en 15 minutos.' });
+      }
+      const j = (await leerJson(req, 4096)) || {};
+      if (j && passwordValida(j.password)) {
+        loginIntentos.delete(ip);
+        return enviarJson(res, 200, { token: nuevoToken() });
+      }
+      registrarFalloLogin(ip);
+      return enviarJson(res, 401, { error: 'Contrasena incorrecta' });
+    }
+
+    if (ruta.startsWith('/panel/')) {
+      if (!tokenValido(req)) return enviarJson(res, 401, { error: 'No autorizado' });
+
+      if (req.method === 'GET' && ruta === '/panel/api/state') {
+        const tasa = await obtenerTasaBcv();
+        const ahora = Date.now();
+        const dispositivos = {};
+        for (const id of Object.keys(state.devices)) {
+          const d = state.devices[id];
+          const vencido = estaVencido(d, ahora);
+          dispositivos[id] = Object.assign({}, d, {
+            reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
+            sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
+            expired: vencido,
+            effectiveAllowed: !!d.allowed && !vencido,
+          });
+        }
+        return enviarJson(res, 200, {
+          devices: dispositivos,
+          heartbeatMs: HEARTBEAT_MS,
+          eventos: state.eventos.slice(0, 120),
+          compras: state.compras.slice(0, 200),
+          compraStats: state.compraStats,
+          manualRate: state.manualRate,
+          bcv: tasa,
+          bcvAutoRate: state.bcv.rate || 0,
+          bcvAutoTs: state.bcv.ts || 0,
+          bcvFecha: state.bcv.fechaActualizacion || '',
+          bcvSource: state.bcvSource || 'dolares_oficial',
+          apk: leerMetaApk(),
+          autoApprove: AUTO_APPROVE,
+        });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/command') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        const cmd = String(j.command || '').toUpperCase();
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        }
+        let monto = Number(j.monto) || 0;
+        if (monto < 0) monto = 0;
+        if (monto > 500) monto = 500;
+        dev.pendingCommand = {
+          command: cmd,
+          monto,
+          commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        };
+        agregarEvento('comando', dev.id, {
+          command: cmd,
+          monto,
+          commandId: dev.pendingCommand.commandId,
+          info: 'Encolado por el manager',
+        });
+        return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll del dispositivo (~4 s)' });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/command-all') {
+        const j = (await leerJson(req, 8192)) || {};
+        const cmd = String(j.command || '').toUpperCase();
+        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        }
+        let monto = Number(j.monto) || 0;
+        if (monto < 0) monto = 0;
+        if (monto > 500) monto = 500;
+        const onlyOnline = j.onlyOnline !== false;
+        const ahora = Date.now();
+        let count = 0;
+        let skipped = 0;
+
+        for (const id of Object.keys(state.devices)) {
+          const dev = state.devices[id];
+          const reportando = dev.lastSeen > 0 && (ahora - dev.lastSeen) < HEARTBEAT_MS;
+          const permitido = !!dev.allowed && !estaVencido(dev, ahora);
+          if (!permitido || (onlyOnline && !reportando)) {
+            skipped += 1;
+            continue;
+          }
+          dev.pendingCommand = {
+            command: cmd,
+            monto,
+            commandId: 'cm-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          };
+          count += 1;
+        }
+
+        if (count > 0) {
+          agregarEvento('comando', 'TODOS', {
+            command: cmd,
+            monto,
+            info: `Orden masiva encolada en ${count} dispositivo(s)`,
+          });
+        }
+        return enviarJson(res, 200, { ok: true, count, skipped });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/device/meta') {
+        const j = (await leerJson(req, 16 * 1024)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+
+        if (j.alias !== undefined) dev.alias = String(j.alias || '').trim().slice(0, 80);
+        if (j.notes !== undefined) dev.notes = String(j.notes || '').trim().slice(0, 400);
+        if (j.expiresAt !== undefined) {
+          const exp = Number(j.expiresAt);
+          dev.expiresAt = isFinite(exp) && exp > 0 ? Math.floor(exp) : 0;
+        }
+
+        const licInfo = dev.expiresAt > 0
+          ? `licencia hasta ${new Date(dev.expiresAt).toLocaleDateString('es-VE')}`
+          : 'sin vencimiento';
+        agregarEvento('dispositivo', dev.id, {
+          info: `Ficha actualizada (${nombreVisible(dev)} · ${licInfo})`,
+        });
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/device/delete') {
+        const j = (await leerJson(req, 8192)) || {};
+        const id = limpiarDeviceId(j.deviceId);
+        const dev = state.devices[id];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        const label = nombreVisible(dev);
+        delete state.devices[id];
+        agregarEvento('dispositivo', id, { info: `Dispositivo eliminado del panel (${label})` });
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/allow') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        dev.allowed = !!j.allowed;
+        dev.reason = dev.allowed ? '' : String(j.reason || 'Acceso revocado por el administrador');
+        agregarEvento('dispositivo', dev.id, {
+          info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason,
+        });
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/rate') {
+        const j = (await leerJson(req, 4096)) || {};
+        if (j.source && BCV_ENDPOINTS[j.source]) {
+          state.bcvSource = j.source;
+          await consultarBcvApi(true);
+          agregarEvento('sistema', '', {
+            info: `Fuente BCV cambiada a ${j.source} (${state.bcv.rate || 0})`,
+          });
+          return enviarJson(res, 200, { ok: true, bcvSource: state.bcvSource, bcv: state.bcv });
+        }
+        if (j.refresh) {
+          await consultarBcvApi(true);
+          return enviarJson(res, 200, { ok: true, bcv: state.bcv });
+        }
+        let r = Number(j.rate);
+        if (!isFinite(r) || r < 0) r = 0;
+        state.manualRate = r > 0 ? r : 0;
+        agregarEvento('sistema', '', {
+          info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)',
+        });
+        return enviarJson(res, 200, { ok: true, manualRate: state.manualRate });
+      }
+
+      if (req.method === 'GET' && ruta === '/panel/api/logs') {
+        const dev = state.devices[limpiarDeviceId(u.searchParams.get('deviceId'))];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        return enviarJson(res, 200, { logs: dev.logs.slice(-200) });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/apk') {
+        const filename = String(req.headers['x-filename'] || 'BDV_AUTO.apk').replace(/[^\w.\-]/g, '_');
+        const versionCode = parseInt(req.headers['x-version-code'] || '0', 10) || 0;
+        const versionName = String(req.headers['x-version-name'] || '');
+        const changelog = String(req.headers['x-changelog'] || '');
+        if (!versionCode) return enviarJson(res, 400, { error: 'Falta X-Version-Code' });
+        const cuerpo = await leerBinario(req, 100 * 1024 * 1024);
+        if (!cuerpo || cuerpo.length < 1000) return enviarJson(res, 400, { error: 'APK vacia o muy pequena' });
+        fs.mkdirSync(APK_DIR, { recursive: true });
+        fs.writeFileSync(path.join(APK_DIR, filename), cuerpo);
+        const meta = { filename, versionCode, versionName, changelog, uploadedAt: Date.now(), size: cuerpo.length };
+        fs.writeFileSync(APK_META_FILE, JSON.stringify(meta, null, 2));
+        agregarEvento('sistema', '', {
+          info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)`,
+        });
+        return enviarJson(res, 200, { ok: true, meta });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/apk/borrar') {
+        try {
+          const meta = leerMetaApk();
+          if (meta) {
+            const rutaApk = path.join(APK_DIR, path.basename(meta.filename));
+            if (fs.existsSync(rutaApk)) fs.unlinkSync(rutaApk);
+            if (fs.existsSync(APK_META_FILE)) fs.unlinkSync(APK_META_FILE);
+          }
+          agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
+        } catch (e) { return enviarJson(res, 500, { error: e.message }); }
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
+    }
+
+    return enviarJson(res, 404, { error: 'No encontrado' });
+  } catch (e) {
+    console.error('Error en', req.method, ruta, e);
+    return enviarJson(res, 500, { error: 'Error interno' });
+  }
+});
+
+async function apagarLimpio() {
+  if (saveTimer) await guardarAhora();
+  process.exit(0);
+}
+process.on('SIGTERM', apagarLimpio);
+process.on('SIGINT', apagarLimpio);
+
+cargarEstado().then(() => {
+  server.listen(PORT, () => {
+    console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
+    console.log('Panel: http://localhost:' + PORT + '/');
+    console.log(
+      'Persistencia:',
+      UPSTASH_URL && UPSTASH_TOKEN ? 'Upstash Redis (permanente)' : 'Local (efimera en Render Free)'
+    );
+    console.log(
+      'Contrasena del manager:',
+      MANAGER_PASSWORD === 'bdv-manager-2026'
+        ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)'
+        : '(personalizada)'
+    );
+  });
+});
