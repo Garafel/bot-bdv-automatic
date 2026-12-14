@@ -1010,5 +1010,17 @@ para grabar tu URL dentro de la APK:
 
 ```powershell
 ..\rebuild-apk.ps1 -HostUrl https://TU-SERVICIO.onrender.com
-```
+```# Blueprint de Render - BDV Auto Manager
+services:
+  - type: web
+    name: bdv-auto-manager
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: MANAGER_PASSWORD
+        sync: false
+      - key: AUTO_APPROVE
+        value: "true"
 
