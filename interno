@@ -1,4 +1,3 @@
-# Blueprint de Render - BDV Auto Manager
 services:
   - type: web
     name: bdv-auto-manager
@@ -11,19 +10,27 @@ services:
         sync: false
       - key: AUTO_APPROVE
         value: "true"
-// ============================================================================
+{
+  "name": "bdv-auto-manager",
+  "version": "1.0.0",
+  "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}// ============================================================================
 // BDV Auto — HOST MANAGER
 // ----------------------------------------------------------------------------
-// Este es el servidor (el "host") al que la APK BDV Auto se reporta y del que
-// recibe las ordenes del manager: START / STOP / WAKE / UPDATE, ademas de la
-// aprobacion/revocacion de dispositivos, la tasa BCV y las actualizaciones OTA.
-//
 // - Sin dependencias externas: solo Node.js >= 18.
 // - Endpoints de la app: /health, /api/device/check, /api/status,
 //   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
 //   /api/update/check, /api/update/download
-// - Panel de manager: /  (protegido por contrasena, ver MANAGER_PASSWORD)
-// - Persistencia: data/state.json (se pierde al redesplegar; ver README)
+// - Panel de manager: / (protegido por contrasena, ver MANAGER_PASSWORD)
+// - Persistencia: data/state.json (efimero en Render plan free)
 // ============================================================================
 
 'use strict';
@@ -35,7 +42,7 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
-const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true'; // nuevos dispositivos permitidos por defecto
+const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true';
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -44,20 +51,37 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const APK_META_FILE = path.join(APK_DIR, 'meta.json');
 const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
 
+const MAX_DEVICES = 500;
+const MAX_DEVICE_ID_LEN = 120;
 const MAX_EVENTOS = 300;
 const MAX_LOGS_POR_DISPOSITIVO = 400;
 const BCV_CACHE_MS = 15 * 60 * 1000;
-const HEARTBEAT_MS = 3 * 60 * 1000; // sin reporte > 3 min => funciones desactivadas
+const HEARTBEAT_MS = 3 * 60 * 1000;
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_INTENTOS = 10;
 
 // ---------------------------------------------------------------------------
 // Estado
 // ---------------------------------------------------------------------------
 let state = {
-  devices: {},     // id -> dispositivo
-  eventos: [],    // ultimos eventos (compras, pasos, comandos)
-  manualRate: 0,  // tasa BCV manual del manager (0 = automatica)
+  devices: {},
+  eventos: [],
+  manualRate: 0,
   bcv: { rate: 0, ts: 0 },
 };
+
+function limpiarDeviceId(raw) {
+  const id = String(raw || '').trim();
+  if (!id || id.length > MAX_DEVICE_ID_LEN) return '';
+  return id;
+}
+
+function parseModelo(id) {
+  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
+  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
+  return { modelo: String(id || '').trim(), androidId: '' };
+}
 
 function nuevoDispositivo(id) {
   const info = parseModelo(id);
@@ -69,35 +93,35 @@ function nuevoDispositivo(id) {
     reason: '',
     firstSeen: Date.now(),
     lastSeen: 0,
-    lastStatus: null,      // ultimo POST /api/status
-    lastCompra: null,     // ultimo POST /api/compra
-    lastPrimerPaso: null, // ultimo POST /api/primer-paso
+    lastStatus: null,
+    lastCompra: null,
+    lastPrimerPaso: null,
     appVersion: '',
     appVersionCode: 0,
-    pendingCommand: null,  // {command, monto, commandId}
+    pendingCommand: null,
     lastCommandId: '',
     lastCommandAt: 0,
     logs: [],
   };
 }
 
-// El deviceId de la app es "Marca Modelo [ultimos 6 del android_id]"
-function parseModelo(id) {
-  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
-  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
-  return { modelo: String(id || '').trim(), androidId: '' };
-}
-
-function getDevice(id, crear) {
+function getDevice(rawId, crear) {
+  const id = limpiarDeviceId(rawId);
+  if (!id) return null;
   if (!state.devices[id] && crear) {
+    if (Object.keys(state.devices).length >= MAX_DEVICES) return null;
     state.devices[id] = nuevoDispositivo(id);
     agregarEvento('dispositivo', id, { info: 'Dispositivo registrado' });
   }
-  return state.devices[id];
+  return state.devices[id] || null;
 }
 
 function normalizarDispositivos() {
   for (const id of Object.keys(state.devices)) {
+    if (!id.trim()) {
+      delete state.devices[id];
+      continue;
+    }
     const d = state.devices[id];
     if (d.modelo === undefined) {
       const info = parseModelo(id);
@@ -180,20 +204,71 @@ async function obtenerTasaBcv() {
 }
 
 // ---------------------------------------------------------------------------
-// Sesiones del panel
+// Sesiones y seguridad del panel
 // ---------------------------------------------------------------------------
-const tokens = new Map(); // token -> expira
+const tokens = new Map();
+const loginIntentos = new Map();
+
+function obtenerIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function passwordValida(input) {
+  if (typeof input !== 'string') return false;
+  const hashInput = crypto.createHash('sha256').update(input).digest();
+  const hashActual = crypto.createHash('sha256').update(MANAGER_PASSWORD).digest();
+  return crypto.timingSafeEqual(hashInput, hashActual);
+}
+
+function estaBloqueadoLogin(ip) {
+  const ahora = Date.now();
+  const reg = loginIntentos.get(ip);
+  if (!reg) return false;
+  if (ahora > reg.resetAt) {
+    loginIntentos.delete(ip);
+    return false;
+  }
+  return reg.count >= LOGIN_MAX_INTENTOS;
+}
+
+function registrarFalloLogin(ip) {
+  const ahora = Date.now();
+  const reg = loginIntentos.get(ip);
+  if (!reg || ahora > reg.resetAt) {
+    loginIntentos.set(ip, { count: 1, resetAt: ahora + LOGIN_WINDOW_MS });
+  } else {
+    reg.count += 1;
+  }
+}
+
+function limpiarTokensExpirados() {
+  const ahora = Date.now();
+  for (const [tok, exp] of tokens.entries()) {
+    if (exp < ahora) tokens.delete(tok);
+  }
+  for (const [ip, reg] of loginIntentos.entries()) {
+    if (ahora > reg.resetAt) loginIntentos.delete(ip);
+  }
+}
+
 function nuevoToken() {
+  limpiarTokensExpirados();
   const tok = crypto.randomBytes(24).toString('hex');
   tokens.set(tok, Date.now() + TOKEN_TTL_MS);
   return tok;
 }
+
 function tokenValido(req) {
   const h = req.headers['authorization'] || '';
-  const m = h.match(/^Bearer (\w+)$/);
+  const m = h.match(/^Bearer ([a-f0-9]+)$/i);
   if (!m) return false;
   const exp = tokens.get(m[1]);
-  if (!exp || exp < Date.now()) { tokens.delete(m[1]); return false; }
+  if (!exp || exp < Date.now()) {
+    tokens.delete(m[1]);
+    return false;
+  }
   return true;
 }
 
@@ -233,7 +308,10 @@ function leerBinario(req, limite) {
 
 function enviarJson(res, codigo, obj) {
   const cuerpo = JSON.stringify(obj);
-  res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(codigo, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
   res.end(cuerpo);
 }
 
@@ -241,9 +319,11 @@ function agregarLog(device, lineas) {
   if (!device) return;
   const arr = Array.isArray(lineas) ? lineas : [lineas];
   for (const l of arr.slice(-50)) {
-    device.logs.push(`[${new Date().toISOString()}] ${l}`);
+    device.logs.push(`[${new Date().toISOString()}] ${String(l)}`);
   }
-  if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
+  if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) {
+    device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
+  }
   programarGuardado();
 }
 
@@ -263,12 +343,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && ruta === '/api/device/check') {
-      const deviceId = u.searchParams.get('deviceId') || '';
-      const appVersion = u.searchParams.get('appVersion') || '';
+      const deviceId = limpiarDeviceId(u.searchParams.get('deviceId'));
+      const appVersion = String(u.searchParams.get('appVersion') || '').slice(0, 32);
       const appVersionCode = parseInt(u.searchParams.get('appVersionCode') || '0', 10) || 0;
-      if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante' });
+      if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante o invalido' });
 
       const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { allowed: false, reason: 'Limite de dispositivos alcanzado' });
+
       dev.lastSeen = Date.now();
       if (appVersion) dev.appVersion = appVersion;
       if (appVersionCode) dev.appVersionCode = appVersionCode;
@@ -280,7 +362,12 @@ const server = http.createServer(async (req, res) => {
         dev.pendingCommand = null;
         dev.lastCommandId = cmd.commandId;
         dev.lastCommandAt = Date.now();
-        agregarEvento('comando', deviceId, { command: cmd.command, monto: cmd.monto, commandId: cmd.commandId, info: 'Entregado al dispositivo' });
+        agregarEvento('comando', deviceId, {
+          command: cmd.command,
+          monto: cmd.monto,
+          commandId: cmd.commandId,
+          info: 'Entregado al dispositivo',
+        });
         respuesta.command = cmd.command;
         respuesta.monto = cmd.monto || 0;
         respuesta.commandId = cmd.commandId;
@@ -290,34 +377,73 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && ruta === '/api/status') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
       dev.lastSeen = Date.now();
-      dev.lastStatus = { ts: Date.now(), screen: j.screen || '', monto: j.monto || 0, running: !!j.running, details: j.details || '' };
-      if (j.appVersion) dev.appVersion = j.appVersion;
-      if (j.appVersionCode) dev.appVersionCode = j.appVersionCode;
+      dev.lastStatus = {
+        ts: Date.now(),
+        screen: String(j.screen || ''),
+        monto: Number(j.monto) || 0,
+        running: !!j.running,
+        details: String(j.details || ''),
+      };
+      if (j.appVersion) dev.appVersion = String(j.appVersion).slice(0, 32);
+      if (j.appVersionCode) dev.appVersionCode = parseInt(j.appVersionCode, 10) || 0;
       programarGuardado();
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/primer-paso') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
-      dev.lastPrimerPaso = { ts: Date.now(), monto: j.monto || 0, details: j.details || '' };
-      agregarEvento('primer-paso', j.deviceId || '?', { monto: j.monto || 0, details: j.details || '' });
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
+      dev.lastSeen = Date.now();
+      dev.lastPrimerPaso = { ts: Date.now(), monto: Number(j.monto) || 0, details: String(j.details || '') };
+      agregarEvento('primer-paso', deviceId, { monto: Number(j.monto) || 0, details: String(j.details || '') });
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/compra') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
-      dev.lastCompra = { ts: Date.now(), status: j.status || '', monto: j.monto || 0, tasa: j.tasa || '', operacion: j.operacion || '', detalles: j.detalles || '' };
-      agregarEvento('compra', j.deviceId || '?', { status: j.status, monto: j.monto, tasa: j.tasa, operacion: j.operacion, detalles: j.detalles });
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
+      dev.lastSeen = Date.now();
+      dev.lastCompra = {
+        ts: Date.now(),
+        status: String(j.status || ''),
+        monto: Number(j.monto) || 0,
+        tasa: String(j.tasa || ''),
+        operacion: String(j.operacion || ''),
+        detalles: String(j.detalles || ''),
+      };
+      agregarEvento('compra', deviceId, {
+        status: dev.lastCompra.status,
+        monto: dev.lastCompra.monto,
+        tasa: dev.lastCompra.tasa,
+        operacion: dev.lastCompra.operacion,
+        detalles: dev.lastCompra.detalles,
+      });
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/logs') {
       const j = (await leerJson(req, 512 * 1024)) || {};
-      const dev = state.devices[j.deviceId || ''];
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = state.devices[deviceId];
       if (dev) agregarLog(dev, j.lines || []);
       return enviarJson(res, 200, { ok: true });
     }
@@ -339,13 +465,20 @@ const server = http.createServer(async (req, res) => {
           changelog: meta.changelog || '',
         });
       }
-      return enviarJson(res, 200, { hasUpdate: false, latestVersionCode: versionCode, latestVersionName: '', downloadUrl: '/api/update/download', changelog: '' });
+      return enviarJson(res, 200, {
+        hasUpdate: false,
+        latestVersionCode: versionCode,
+        latestVersionName: '',
+        downloadUrl: '/api/update/download',
+        changelog: '',
+      });
     }
 
     if (req.method === 'GET' && ruta === '/api/update/download') {
       const meta = leerMetaApk();
       if (!meta) return enviarJson(res, 404, { error: 'No hay APK publicada' });
       const archivo = path.join(APK_DIR, path.basename(meta.filename));
+      if (!fs.existsSync(archivo)) return enviarJson(res, 404, { error: 'Archivo APK no encontrado' });
       const stat = fs.statSync(archivo);
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
@@ -363,7 +496,6 @@ const server = http.createServer(async (req, res) => {
       try {
         html = fs.readFileSync(PANEL_FILE);
       } catch (_) {
-        // Fallback: si public/index.html no se subio, el panel igual responde.
         html = Buffer.from(
           '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -382,10 +514,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && ruta === '/panel/api/login') {
+      const ip = obtenerIp(req);
+      if (estaBloqueadoLogin(ip)) {
+        return enviarJson(res, 429, { error: 'Demasiados intentos fallidos. Intenta nuevamente en 15 minutos.' });
+      }
       const j = (await leerJson(req, 4096)) || {};
-      if (j && typeof j.password === 'string' && j.password === MANAGER_PASSWORD) {
+      if (j && passwordValida(j.password)) {
+        loginIntentos.delete(ip);
         return enviarJson(res, 200, { token: nuevoToken() });
       }
+      registrarFalloLogin(ip);
       return enviarJson(res, 401, { error: 'Contrasena incorrecta' });
     }
 
@@ -417,7 +555,7 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'POST' && ruta === '/panel/api/command') {
         const j = (await leerJson(req, 8192)) || {};
-        const dev = state.devices[j.deviceId || ''];
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
         const cmd = String(j.command || '').toUpperCase();
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
@@ -426,18 +564,29 @@ const server = http.createServer(async (req, res) => {
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
         if (monto > 500) monto = 500;
-        dev.pendingCommand = { command: cmd, monto, commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
-        agregarEvento('comando', dev.id, { command: cmd, monto, commandId: dev.pendingCommand.commandId, info: 'Encolado por el manager' });
+        dev.pendingCommand = {
+          command: cmd,
+          monto,
+          commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        };
+        agregarEvento('comando', dev.id, {
+          command: cmd,
+          monto,
+          commandId: dev.pendingCommand.commandId,
+          info: 'Encolado por el manager',
+        });
         return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll del dispositivo (~4 s)' });
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/allow') {
         const j = (await leerJson(req, 8192)) || {};
-        const dev = state.devices[j.deviceId || ''];
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         dev.allowed = !!j.allowed;
-        dev.reason = dev.allowed ? '' : (String(j.reason || 'Acceso revocado por el administrador'));
-        agregarEvento('dispositivo', dev.id, { info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason });
+        dev.reason = dev.allowed ? '' : String(j.reason || 'Acceso revocado por el administrador');
+        agregarEvento('dispositivo', dev.id, {
+          info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason,
+        });
         return enviarJson(res, 200, { ok: true });
       }
 
@@ -446,12 +595,14 @@ const server = http.createServer(async (req, res) => {
         let r = Number(j.rate);
         if (!isFinite(r) || r < 0) r = 0;
         state.manualRate = r > 0 ? r : 0;
-        agregarEvento('sistema', '', { info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)' });
+        agregarEvento('sistema', '', {
+          info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)',
+        });
         return enviarJson(res, 200, { ok: true, manualRate: state.manualRate });
       }
 
       if (req.method === 'GET' && ruta === '/panel/api/logs') {
-        const dev = state.devices[u.searchParams.get('deviceId') || ''];
+        const dev = state.devices[limpiarDeviceId(u.searchParams.get('deviceId'))];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         return enviarJson(res, 200, { logs: dev.logs.slice(-200) });
       }
@@ -468,7 +619,9 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(path.join(APK_DIR, filename), cuerpo);
         const meta = { filename, versionCode, versionName, changelog, uploadedAt: Date.now(), size: cuerpo.length };
         fs.writeFileSync(APK_META_FILE, JSON.stringify(meta, null, 2));
-        agregarEvento('sistema', '', { info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)` });
+        agregarEvento('sistema', '', {
+          info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)`,
+        });
         return enviarJson(res, 200, { ok: true, meta });
       }
 
@@ -476,8 +629,9 @@ const server = http.createServer(async (req, res) => {
         try {
           const meta = leerMetaApk();
           if (meta) {
-            fs.unlinkSync(path.join(APK_DIR, path.basename(meta.filename)));
-            fs.unlinkSync(APK_META_FILE);
+            const rutaApk = path.join(APK_DIR, path.basename(meta.filename));
+            if (fs.existsSync(rutaApk)) fs.unlinkSync(rutaApk);
+            if (fs.existsSync(APK_META_FILE)) fs.unlinkSync(APK_META_FILE);
           }
           agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
         } catch (e) { return enviarJson(res, 500, { error: e.message }); }
@@ -497,20 +651,13 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
   console.log('Panel: http://localhost:' + PORT + '/');
-  console.log('Contrasena del manager:', MANAGER_PASSWORD === 'bdv-manager-2026' ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)' : '(personalizada)');
-});{
-  "name": "bdv-auto-manager",
-  "version": "1.0.0",
-  "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "license": "MIT"
-}<!DOCTYPE html>
+  console.log(
+    'Contrasena del manager:',
+    MANAGER_PASSWORD === 'bdv-manager-2026'
+      ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)'
+      : '(personalizada)'
+  );
+});<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -589,7 +736,7 @@ server.listen(PORT, () => {
   <div class="card">
     <h1>🔐 BDV Auto — <span style="color:var(--acc)">Panel del Manager</span></h1>
     <input type="password" id="pass" placeholder="Contraseña del manager" autocomplete="current-password">
-    <button class="btn-wake" style="padding:11px" onclick="login()">Entrar</button>
+    <button class="btn-wake" style="padding:11px" id="btn-login">Entrar</button>
     <div class="err" id="login-err"></div>
   </div>
 </div>
@@ -602,7 +749,7 @@ server.listen(PORT, () => {
     <div class="pill">Dispositivos: <b id="n-dev">0</b></div>
     <div class="pill">APK OTA: <b id="apk-pill">ninguna</b></div>
     <div class="spacer"></div>
-    <button class="btn-out" onclick="logout()">Salir</button>
+    <button class="btn-out" id="btn-logout">Salir</button>
   </div>
 
   <div class="wrap">
@@ -630,8 +777,8 @@ server.listen(PORT, () => {
           </div>
           <div class="row">
             <input type="number" id="rate" step="0.01" placeholder="Manual (Bs/USD)">
-            <button class="btn-wake" onclick="setRate()">Fijar manual</button>
-            <button class="btn-ghost" onclick="setRate(0)">Usar automática</button>
+            <button class="btn-wake" id="btn-rate-set">Fijar manual</button>
+            <button class="btn-ghost" id="btn-rate-auto">Usar automática</button>
           </div>
           <div class="note">La tasa manual tiene prioridad; la automática se consulta a ve.dolarapi.com cada 15 min. La app usa esta tasa para calcular el monto en modo Auto.</div>
         </div>
@@ -649,8 +796,8 @@ server.listen(PORT, () => {
           </div>
           <div class="row" style="margin-top:8px">
             <input type="file" id="apk-file" accept=".apk">
-            <button class="btn-upd" onclick="uploadApk()">Publicar APK</button>
-            <button class="btn-ghost" onclick="delApk()">Quitar</button>
+            <button class="btn-upd" id="btn-apk-upload">Publicar APK</button>
+            <button class="btn-ghost" id="btn-apk-del">Quitar</button>
           </div>
           <div class="note">Debe firmarse con la MISMA clave (firma\BDVAuto.keystore) para que los teléfonos actualicen sin desinstalar. El comando <b>UPDATE</b> o la apertura de la app buscará esta actualización.</div>
         </div>
@@ -667,8 +814,8 @@ server.listen(PORT, () => {
     <div class="card">
       <h2>📜 Logs del dispositivo</h2>
       <div class="row" style="margin-bottom:10px">
-        <select id="log-dev" class="sel" onchange="cargarLogs()"><option value="">— elige dispositivo —</option></select>
-        <button class="btn-ghost" onclick="cargarLogs()">Refrescar</button>
+        <select id="log-dev" class="sel"><option value="">— elige dispositivo —</option></select>
+        <button class="btn-ghost" id="btn-logs-refresh">Refrescar</button>
       </div>
       <div class="logs" id="logs">Sin logs todavía. La app envía sus logs automáticamente durante las carreras.</div>
     </div>
@@ -678,28 +825,47 @@ server.listen(PORT, () => {
 <script>
 const API = '';
 let token = localStorage.getItem('bdv_token') || '';
-let ultimoEstado = null;
 let logDevActual = '';
+let rateDirty = false;
+let timerRefresco = null;
+const montosGuardados = {};
 
 function h(extra) { return Object.assign({ 'Authorization': 'Bearer ' + token }, extra || {}); }
 
-async function login() {
-  const pass = document.getElementById('pass').value;
-  const r = await fetch(API + '/panel/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pass }) });
-  if (r.ok) {
-    const j = await r.json();
-    token = j.token; localStorage.setItem('bdv_token', token);
-    iniciar();
-  } else document.getElementById('login-err').textContent = 'Contraseña incorrecta';
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
 
-function logout() { localStorage.removeItem('bdv_token'); location.reload(); }
+async function login() {
+  const errEl = document.getElementById('login-err');
+  errEl.textContent = '';
+  const pass = document.getElementById('pass').value;
+  const r = await fetch(API + '/panel/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pass })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok && j.token) {
+    token = j.token;
+    localStorage.setItem('bdv_token', token);
+    iniciar();
+  } else {
+    errEl.textContent = j.error || 'Contraseña incorrecta';
+  }
+}
+
+function logout() {
+  if (timerRefresco) clearInterval(timerRefresco);
+  localStorage.removeItem('bdv_token');
+  location.reload();
+}
 
 function iniciar() {
   document.getElementById('login').classList.add('hidden');
   document.getElementById('panel').classList.remove('hidden');
-  refrescar(); setInterval(refrescar, 2500);
+  refrescar();
+  if (!timerRefresco) timerRefresco = setInterval(refrescar, 2500);
 }
 
 async function refrescar() {
@@ -709,7 +875,6 @@ async function refrescar() {
     if (r.status === 401) { logout(); return; }
     if (!r.ok) return;
     const s = await r.json();
-    ultimoEstado = s;
     pintar(s);
   } catch (_) {}
 }
@@ -725,59 +890,88 @@ function hace(ms) {
 function pintar(s) {
   document.getElementById('bcv').textContent = s.bcv > 0 ? s.bcv.toFixed(4) : '—';
   document.getElementById('bcv-src').textContent = s.manualRate > 0 ? '(manual)' : '(auto)';
-  document.getElementById('bcv-auto').textContent = (s.bcv > 0 && s.manualRate === 0) ? s.bcv.toFixed(4) : (s.manualRate > 0 ? s.bcv.toFixed(4) + ' (manual)' : 'sin datos');
+  document.getElementById('bcv-auto').textContent = (s.bcv > 0 && s.manualRate === 0)
+    ? s.bcv.toFixed(4)
+    : (s.manualRate > 0 ? s.bcv.toFixed(4) + ' (manual)' : 'sin datos');
   document.getElementById('n-dev').textContent = Object.keys(s.devices).length;
   document.getElementById('apk-pill').textContent = s.apk ? 'v' + (s.apk.versionName || s.apk.versionCode) : 'ninguna';
-  document.getElementById('rate').value = s.manualRate > 0 ? s.manualRate : '';
+
+  // Solo sincronizar el campo de tasa si el usuario no lo esta editando
+  const rateEl = document.getElementById('rate');
+  if (!rateDirty && document.activeElement !== rateEl) {
+    rateEl.value = s.manualRate > 0 ? s.manualRate : '';
+  }
+
   document.getElementById('apk-meta').innerHTML = s.apk
-    ? `<div class="k">Publicada</div><div>v${s.apk.versionName || s.apk.versionCode} · ${(s.apk.size / 1024).toFixed(0)} KB · ${hace(s.apk.uploadedAt)}</div>`
+    ? `<div class="k">Publicada</div><div>v${esc(s.apk.versionName || s.apk.versionCode)} · ${(s.apk.size / 1024).toFixed(0)} KB · ${hace(s.apk.uploadedAt)}</div>`
     : '<div class="k">Publicada</div><div>ninguna</div>';
 
-  // dispositivos
+  // Preservar foco y seleccion si el usuario escribe un monto en la tabla
+  const active = document.activeElement;
+  const focusedMontoId = (active && active.matches && active.matches('input[data-monto-id]'))
+    ? active.dataset.montoId
+    : null;
+
   const tb = document.getElementById('devices');
   const devs = Object.values(s.devices).sort((a, b) => b.lastSeen - a.lastSeen);
-  if (!devs.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--mut)">Aún no hay dispositivos. Instala la APK apuntando a este host y ábrela: aparecerá aquí sola.</td></tr>'; }
-  else tb.innerHTML = devs.map(d => {
-    const st = d.lastStatus || {};
-    const running = st.running;
-    const reportando = !!d.reportando;
-    const modelo = d.modelo || d.id;
-    return `<tr>
-      <td><div class="dev-id">${esc(modelo)}</div>
-          <div class="sub">ID: ${esc(d.androidId || d.id)}</div>
-          <div class="sub">app v${esc(d.appVersion || '?')} (${d.appVersionCode || '?'}) · último reporte ${hace(d.lastSeen)}</div>
-          ${d.pendingCommand ? '<div class="sub" style="color:var(--warn)">⏳ orden pendiente: ' + esc(d.pendingCommand.command) + '</div>' : ''}
-          ${d.lastCommandAt ? '<div class="sub">última orden ' + hace(d.lastCommandAt) + '</div>' : ''}
-      </td>
-      <td>
-        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
-        <span class="badge ${reportando ? 'b-acc' : 'b-bad'}" style="margin-left:4px">${reportando ? '🟢 reportando' : '🔴 sin reporte ≥3 min'}</span>
-        ${reportando ? '' : '<div class="sub" style="color:var(--bad)">funciones desactivadas por falta de reporte</div>'}
-        ${d.reason ? `<div class="sub" style="color:var(--bad)">${esc(d.reason)}</div>` : ''}
-        <div style="margin-top:6px"><button class="btn-ghost" style="padding:4px 10px;font-size:11px" onclick="toggleAllow('${esc(d.id)}', ${!d.allowed})">${d.allowed ? 'Revocar' : 'Permitir'}</button></div>
-      </td>
-      <td>
-        <span class="badge ${running ? 'b-warn' : 'b-ok'}">${running ? '🟢 EN CARRERA' : '⚪ inactiva'}</span>
-        <div class="sub">pantalla: ${esc(st.screen || '—')}</div>
-        <div class="sub">monto: ${st.monto ? st.monto + ' USD' : '—'}</div>
-        ${st.details ? `<div class="sub">${esc(st.details)}</div>` : ''}
-      </td>
-      <td>
-        <div class="actions">
-          <button class="btn-start" onclick="startDev('${esc(d.id)}')">▶ START</button>
-          <button class="btn-stop" onclick="comando('${esc(d.id)}', 'STOP')">⏹ STOP</button>
-          <button class="btn-wake" onclick="comando('${esc(d.id)}', 'WAKE')">💡 WAKE</button>
-          <button class="btn-upd" onclick="comando('${esc(d.id)}', 'UPDATE')">⬆ UPDATE</button>
-        </div>
-        <div class="monto-box">
-          <input type="number" id="monto-${btoa(unescape(encodeURIComponent(d.id))).replace(/=/g, '')}" step="1" min="0" max="500" placeholder="USD (0=auto)">
-          <span class="sub">máx 500 · 0/vacío = cálculo automático</span>
-        </div>
-      </td>
-    </tr>`;
-  }).join('');
+  if (!devs.length) {
+    tb.innerHTML = '<tr><td colspan="4" style="color:var(--mut)">Aún no hay dispositivos. Instala la APK apuntando a este host y ábrela: aparecerá aquí sola.</td></tr>';
+  } else {
+    tb.innerHTML = devs.map(d => {
+      const st = d.lastStatus || {};
+      const running = st.running;
+      const reportando = !!d.reportando;
+      const modelo = d.modelo || d.id;
+      const valMonto = montosGuardados[d.id] ?? '';
+      return `<tr>
+        <td><div class="dev-id">${esc(modelo)}</div>
+            <div class="sub">ID: ${esc(d.androidId || d.id)}</div>
+            <div class="sub">app v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · último reporte ${hace(d.lastSeen)}</div>
+            ${d.pendingCommand ? '<div class="sub" style="color:var(--warn)">⏳ orden pendiente: ' + esc(d.pendingCommand.command) + '</div>' : ''}
+            ${d.lastCommandAt ? '<div class="sub">última orden ' + hace(d.lastCommandAt) + '</div>' : ''}
+        </td>
+        <td>
+          <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+          <span class="badge ${reportando ? 'b-acc' : 'b-bad'}" style="margin-left:4px">${reportando ? '🟢 reportando' : '🔴 sin reporte ≥3 min'}</span>
+          ${reportando ? '' : '<div class="sub" style="color:var(--bad)">funciones desactivadas por falta de reporte</div>'}
+          ${d.reason ? `<div class="sub" style="color:var(--bad)">${esc(d.reason)}</div>` : ''}
+          <div style="margin-top:6px">
+            <button class="btn-ghost" style="padding:4px 10px;font-size:11px" data-action="toggle-allow" data-id="${esc(d.id)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
+          </div>
+        </td>
+        <td>
+          <span class="badge ${running ? 'b-warn' : 'b-ok'}">${running ? '🟢 EN CARRERA' : '⚪ inactiva'}</span>
+          <div class="sub">pantalla: ${esc(st.screen || '—')}</div>
+          <div class="sub">monto: ${st.monto ? esc(st.monto) + ' USD' : '—'}</div>
+          ${st.details ? `<div class="sub">${esc(st.details)}</div>` : ''}
+        </td>
+        <td>
+          <div class="actions">
+            <button class="btn-start" data-action="START" data-id="${esc(d.id)}">▶ START</button>
+            <button class="btn-stop" data-action="STOP" data-id="${esc(d.id)}">⏹ STOP</button>
+            <button class="btn-wake" data-action="WAKE" data-id="${esc(d.id)}">💡 WAKE</button>
+            <button class="btn-upd" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
+          </div>
+          <div class="monto-box">
+            <input type="number" data-monto-id="${esc(d.id)}" value="${esc(valMonto)}" step="1" min="0" max="500" placeholder="USD (0=auto)">
+            <span class="sub">máx 500 · 0/vacío = cálculo automático</span>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
 
-  // selector de logs
+    if (focusedMontoId !== null) {
+      const inputs = tb.querySelectorAll('input[data-monto-id]');
+      for (const inp of inputs) {
+        if (inp.dataset.montoId === focusedMontoId) {
+          inp.focus();
+          break;
+        }
+      }
+    }
+  }
+
+  // Selector de logs
   const sel = document.getElementById('log-dev');
   const ids = devs.map(d => d.id);
   if (sel.dataset.filled !== JSON.stringify(ids)) {
@@ -787,10 +981,10 @@ function pintar(s) {
   }
   if (logDevActual && sel.value && sel.value !== logDevActual) logDevActual = sel.value;
 
-  // eventos
+  // Eventos
   const mapTipo = { compra: 'COMPRA', comando: 'ORDEN', dispositivo: 'EQUIPO', 'primer-paso': 'PASO 1', sistema: 'SISTEMA' };
   document.getElementById('eventos').innerHTML = s.eventos.length
-    ? s.eventos.map(e => `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="t t-${e.tipo}">${mapTipo[e.tipo] || e.tipo}</span><div>${esc(descEvento(e))}</div></div>`).join('')
+    ? s.eventos.map(e => `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="t t-${esc(e.tipo)}">${esc(mapTipo[e.tipo] || e.tipo)}</span><div>${esc(descEvento(e))}</div></div>`).join('')
     : '<div class="ev"><time>—</time>Sin eventos todavía.</div>';
 }
 
@@ -800,24 +994,31 @@ function descEvento(e) {
   return `${e.deviceId || 'servidor'}: ${e.data.info || JSON.stringify(e.data)}`;
 }
 
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function montoInput(id) {
-  const el = document.getElementById('monto-' + btoa(unescape(encodeURIComponent(id))).replace(/=/g, ''));
-  const v = parseFloat(el ? el.value : '');
+function obtenerMonto(id) {
+  const v = parseFloat(montosGuardados[id] ?? '');
   return isFinite(v) && v > 0 ? Math.min(v, 500) : 0;
 }
-async function startDev(id) { return comando(id, 'START', montoInput(id)); }
 
 async function comando(id, cmd, monto) {
-  const r = await fetch(API + '/panel/api/command', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 }) });
+  const r = await fetch(API + '/panel/api/command', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 })
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error');
   refrescar();
 }
 
 async function toggleAllow(id, allowed) {
-  const reason = allowed ? '' : (prompt('Motivo del bloqueo (se muestra en la app):', 'Acceso revocado por el administrador') || 'Acceso revocado por el administrador');
-  const r = await fetch(API + '/panel/api/allow', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, allowed, reason }) });
+  const reason = allowed
+    ? ''
+    : (prompt('Motivo del bloqueo (se muestra en la app):', 'Acceso revocado por el administrador') || 'Acceso revocado por el administrador');
+  const r = await fetch(API + '/panel/api/allow', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, allowed, reason })
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error');
   refrescar();
@@ -825,7 +1026,12 @@ async function toggleAllow(id, allowed) {
 
 async function setRate(v) {
   const rate = v === 0 ? 0 : parseFloat(document.getElementById('rate').value);
-  await fetch(API + '/panel/api/rate', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ rate: rate || 0 }) });
+  rateDirty = false;
+  await fetch(API + '/panel/api/rate', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ rate: rate || 0 })
+  });
   refrescar();
 }
 
@@ -836,7 +1042,14 @@ async function uploadApk() {
   if (!vc) return alert('Indica el versionCode de la APK (debe ser mayor que el instalado)');
   const buf = await f.arrayBuffer();
   const r = await fetch(API + '/panel/api/apk', {
-    method: 'POST', headers: h({ 'X-Filename': f.name, 'X-Version-Code': vc, 'X-Version-Name': document.getElementById('apk-vn').value, 'X-Changelog': document.getElementById('apk-cl').value }), body: buf
+    method: 'POST',
+    headers: h({
+      'X-Filename': f.name,
+      'X-Version-Code': String(vc),
+      'X-Version-Name': document.getElementById('apk-vn').value,
+      'X-Changelog': document.getElementById('apk-cl').value
+    }),
+    body: buf
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || 'Error al subir');
@@ -853,31 +1066,53 @@ async function cargarLogs() {
   const id = document.getElementById('log-dev').value;
   logDevActual = id;
   const el = document.getElementById('logs');
-  if (!id) { el.textContent = 'Sin logs todavía. La app envía sus logs automáticamente durante las carreras.'; return; }
+  if (!id) {
+    el.textContent = 'Sin logs todavía. La app envía sus logs automáticamente durante las carreras.';
+    return;
+  }
   const r = await fetch(API + '/panel/api/logs?deviceId=' + encodeURIComponent(id), { headers: h() });
   const j = await r.json().catch(() => ({ logs: [] }));
   el.textContent = (j.logs || []).join('\n') || 'Sin logs para este dispositivo.';
 }
 
+// Eventos estaticos
+document.getElementById('btn-login').addEventListener('click', login);
+document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+document.getElementById('btn-logout').addEventListener('click', logout);
+document.getElementById('rate').addEventListener('input', () => { rateDirty = true; });
+document.getElementById('btn-rate-set').addEventListener('click', () => setRate());
+document.getElementById('btn-rate-auto').addEventListener('click', () => setRate(0));
+document.getElementById('btn-apk-upload').addEventListener('click', uploadApk);
+document.getElementById('btn-apk-del').addEventListener('click', delApk);
+document.getElementById('log-dev').addEventListener('change', cargarLogs);
+document.getElementById('btn-logs-refresh').addEventListener('click', cargarLogs);
+
+// Delegacion de eventos para la tabla de dispositivos (segura contra XSS)
+const devicesTbody = document.getElementById('devices');
+devicesTbody.addEventListener('input', (e) => {
+  const inp = e.target.closest('input[data-monto-id]');
+  if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
+});
+devicesTbody.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const action = btn.dataset.action;
+  if (action === 'toggle-allow') {
+    toggleAllow(id, btn.dataset.nextAllowed === '1');
+  } else if (action === 'START') {
+    comando(id, 'START', obtenerMonto(id));
+  } else if (['STOP', 'WAKE', 'UPDATE'].includes(action)) {
+    comando(id, action, 0);
+  }
+});
+
 // Auto-login si hay token guardado
 if (token) {
-  fetch(API + '/panel/api/state', { headers: h() }).then(r => { if (r.ok) iniciar(); else logout(); }).catch(() => {});
+  fetch(API + '/panel/api/state', { headers: h() })
+    .then(r => { if (r.ok) iniciar(); else logout(); })
+    .catch(() => {});
 }
 </script>
 </body>
 </html>
-
-
-
-services:
-  - type: web
-    name: bdv-auto-manager
-    runtime: node
-    plan: free
-    buildCommand: npm install
-    startCommand: node server.js
-    envVars:
-      - key: MANAGER_PASSWORD
-        sync: false
-      - key: AUTO_APPROVE
-        value: "true"
