@@ -1,3 +1,16 @@
+# Blueprint de Render - BDV Auto Manager
+services:
+  - type: web
+    name: bdv-auto-manager
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: MANAGER_PASSWORD
+        sync: false
+      - key: AUTO_APPROVE
+        value: "true"
 // ============================================================================
 // BDV Auto — HOST MANAGER
 // ----------------------------------------------------------------------------
@@ -346,7 +359,26 @@ const server = http.createServer(async (req, res) => {
     // ----------------------- Panel del MANAGER ----------------------------
     if (req.method === 'GET' && (ruta === '/' || ruta === '/index.html')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(fs.readFileSync(PANEL_FILE));
+      let html;
+      try {
+        html = fs.readFileSync(PANEL_FILE);
+      } catch (_) {
+        // Fallback: si public/index.html no se subio, el panel igual responde.
+        html = Buffer.from(
+          '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<title>BDV Auto — Manager</title><style>body{background:#0b1220;color:#e8eefc;' +
+          "font-family:system-ui,sans-serif;padding:40px}h1{font-size:20px;margin-bottom:12px}" +
+          'code{background:#18233a;padding:2px 6px;border-radius:6px}</style></head><body>' +
+          '<h1>BDV Auto — Host Manager funcionando ✅</h1>' +
+          '<p>El servidor esta activo, pero falta el panel completo: sube ' +
+          '<code>public/index.html</code> al repositorio y vuelve a desplegar.</p>' +
+          '<p>Endpoints de la app activos: <code>/health</code>, ' +
+          '<code>/api/device/check</code>, <code>/api/status</code>, ' +
+          '<code>/api/compra</code>, <code>/api/bcv</code>.</p></body></html>'
+        );
+      }
+      return res.end(html);
     }
 
     if (req.method === 'POST' && ruta === '/panel/api/login') {
@@ -450,7 +482,35 @@ const server = http.createServer(async (req, res) => {
           agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
         } catch (e) { return enviarJson(res, 500, { error: e.message }); }
         return enviarJson(res, 200, { ok: true });
-      }<!DOCTYPE html>
+      }
+
+      return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
+    }
+
+    return enviarJson(res, 404, { error: 'No encontrado' });
+  } catch (e) {
+    console.error('Error en', req.method, ruta, e);
+    return enviarJson(res, 500, { error: 'Error interno' });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
+  console.log('Panel: http://localhost:' + PORT + '/');
+  console.log('Contrasena del manager:', MANAGER_PASSWORD === 'bdv-manager-2026' ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)' : '(personalizada)');
+});{
+  "name": "bdv-auto-manager",
+  "version": "1.0.0",
+  "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -808,219 +868,6 @@ if (token) {
 </html>
 
 
-      return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
-    }
-
-    return enviarJson(res, 404, { error: 'No encontrado' });
-  } catch (e) {
-    console.error('Error en', req.method, ruta, e);
-    return enviarJson(res, 500, { error: 'Error interno' });
-  }
-});
-
-server.listen(PORT, () => {
-  console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
-  console.log('Panel: http://localhost:' + PORT + '/');
-  console.log('Contrasena del manager:', MANAGER_PASSWORD === 'bdv-manager-2026' ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)' : '(personalizada)');
-});
 
 // Mantener el proceso vivo
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
-{
-  "name": "bdv-auto-manager",
-  "version": "1.0.0",
-  "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "license": "MIT"
-}
-# Despliegue en Render (https://render.com) — plano 1-clic
-# Sube esta carpeta a un repositorio de GitHub y en Render:
-# New + > Blueprint > selecciona el repo. Luego define MANAGER_PASSWORD.
-services:
-  - type: web
-    name: bdv-auto-manager
-    runtime: node
-    plan: free
-    region: oregon
-    buildCommand: echo "Sin dependencias que instalar"
-    startCommand: node server.js
-    healthCheckPath: /health
-    envVars:
-      - key: MANAGER_PASSWORD
-        sync: false          # Render te pedira el valor al desplegar
-      - key: AUTO_APPROVE
-        value: "true"        # nuevos dispositivos quedan PERMITIDOS al registrarse
-# 🛰️ BDV Auto — Guía del HOST MANAGER
-
-Este servidor es **el host al que se conecta la APK BDV Auto** y desde donde tú,
-como **manager**, realizas todas las acciones de control:
-
-| Acción de manager | Cómo se hace |
-|---|---|
-| Ver / aprobar / revocar dispositivos | Panel web, tabla "Dispositivos" |
-| Ver el **modelo del celular** conectado | Columna "Modelo del celular" (extraído del deviceId de la app) |
-| Monitoreo por **reporte (3 min)** | Badge 🟢 *reportando* / 🔴 *sin reporte ≥3 min — funciones desactivadas* |
-| Iniciar una carrera (**START**) con monto en USD | Botón ▶ START (0 o vacío = monto automático) |
-| Detener la carrera (**STOP**) | Botón ⏹ STOP |
-| Despertar el teléfono (**WAKE**) | Botón 💡 WAKE |
-| Forzar búsqueda de actualización (**UPDATE**) | Botón ⬆ UPDATE |
-| Fijar la tasa BCV (manual o automática) | Tarjeta "Tasa BCV" |
-| Publicar actualizaciones OTA de la APK | Tarjeta "Actualización OTA" |
-| Ver compras realizadas, pasos y logs | Tarjetas "Eventos" y "Logs" |
-
-La app consulta este host **cada ~4 segundos** mientras está abierta o con el
-servicio de accesibilidad activo, y también envía aquí sus estados, compras y logs.
-
-### ⏱️ Regla de reporte (heartbeat)
-
-La APK incluye un **vigilante interno**: si no logra reportar al host durante
-**3 minutos**, sus funciones se desactivan solas (detiene la carrera y muestra
-"Licencia inactiva"). Al volver a reportar, se reactivan. El panel refleja
-este estado con el badge de cada dispositivo (umbral: `HEARTBEAT_MS = 180000`
-en `server.js`). No requiere configuración del servidor.
-
-### 📱 Modelo del celular
-
-El `deviceId` que envía la app tiene el formato
-`Marca Modelo [últimos 6 caracteres del android_id]`. El servidor lo separa en
-**modelo** e **ID** y el panel los muestra en columnas propias (también para
-dispositivos guardados antes de esta mejora).
-
----
-
-## 1. Requisitos
-
-- Cuenta gratuita en [GitHub](https://github.com) (para guardar el código).
-- Cuenta gratuita en [Render](https://render.com) (para alojar el servidor).
-  El host original (`bdv-auto.onrender.com`) estaba en Render; este proyecto
-  replica ese esquema y funciona igual en el plan **Free**.
-
-## 2. Subir el proyecto a GitHub
-
-1. Entra a [github.com/new](https://github.com/new) y crea un repositorio
-   **privado**, por ejemplo `bdv-auto-manager` (sin README, sin licencia).
-2. Sube **el contenido de esta carpeta** (`server.js`, `public/`,
-   `package.json`, `render.yaml`, `README.md`). Desde PowerShell:
-
-```powershell
-cd "C:\Users\gonza\Downloads\edicion final\BDV_AUTO\host-manager"
-git init
-git add .
-git commit -m "Host manager BDV Auto"
-git branch -M main
-git remote add origin https://github.com/TU-USUARIO/bdv-auto-manager.git
-git push -u origin main
-```
-
-> Si no tienes `git`, también puedes arrastrar los archivos en la web de GitHub
-> ("Add file → Upload files").
-
-## 3. Desplegar en Render
-
-1. Entra a [dashboard.render.com](https://dashboard.render.com) → **New +** →
-   **Blueprint** → selecciona tu repositorio `bdv-auto-manager`.
-2. Render detectará el archivo `render.yaml` y creará el servicio
-   `bdv-auto-manager` (plan **Free**).
-3. Te pedirá el valor de la variable **`MANAGER_PASSWORD`**: es la contraseña
-   del panel de manager. **Pon una contraseña fuerte y anótala.**
-4. Pulsa **Apply** y espera 1–2 minutos.
-5. Cuando el estado pase a **Live**, tendrás tu URL, algo como:
-   ```
-   https://bdv-auto-manager.onrender.com
-   ```
-6. Ábrela: verás la pantalla de login. Entra con tu `MANAGER_PASSWORD`.
-
-> ⚠️ Anota bien la URL: es la que se graba dentro de la APK (paso 5 de la guía
-> principal, `LEEME.md`).
-
-## 4. Variables de configuración (opcional)
-
-| Variable | Valor por defecto | Descripción |
-|---|---|---|
-| `MANAGER_PASSWORD` | `bdv-manager-2026` | Contraseña del panel. **Cámbiala.** |
-| `AUTO_APPROVE` | `true` | `true` = los teléfonos nuevos quedan PERMITIDOS apenas se conectan. `false` = quedan bloqueados hasta que los apruebes en el panel. |
-
-## 5. Cómo funciona el diálogo con la app
-
-La APK hace exactamente estas llamadas (ya implementadas en `server.js`):
-
-| Método y ruta | Uso |
-|---|---|
-| `GET /health` | Comprobación de vida (Render + alarma de pre-calentamiento de la app) |
-| `GET /api/device/check?deviceId=…` | **Polling cada ~4 s**: el host responde si el dispositivo está permitido y le entrega la orden pendiente (`START`/`STOP`/`WAKE`/`UPDATE` con `monto` y `commandId`) |
-| `POST /api/status` | La app informa pantalla actual, si está en carrera, monto y detalles |
-| `POST /api/primer-paso` | Aviso del paso 1 de la carrera |
-| `POST /api/compra` | Resultado de la compra (status, monto, tasa, operación, detalles) |
-| `POST /api/logs` | Líneas de log del bot |
-| `GET /api/bcv` | Tasa BCV (manual del manager o automática vía dolarapi) |
-| `GET /api/update/check` y `/api/update/download` | Actualización OTA de la propia APK |
-
-El `deviceId` es `Marca Modelo [últimos 6 dígitos del android_id]` — así
-identificarás cada teléfono en el panel.
-
-## 6. Limitaciones del plan gratuito de Render
-
-- **El servidor se duerme** tras ~15 min sin tráfico. Como la app hace polling
-  cada 4 s, mientras el teléfono tenga la app abierta (o el servicio de
-  accesibilidad activo) el host se mantiene despierto. Además la propia APK
-  programa una alarma de *pre-warm* 5 minutos antes de la carrera diaria.
-- El plan Free da 750 h/mes de instancia: un solo servicio 24/7 consume ~730 h.
-  Si tienes varios servicios en Render, vigila el consumo.
-- **La persistencia es en disco efímero**: `data/state.json` (dispositivos,
-  eventos, tasa manual) sobrevive a reinicios del proceso, pero **se pierde al
-  redesplegar**. Los APK publicados por OTA también. Si necesitas persistencia
-  real, sube el estado de nuevo tras cada deploy o usa un disco de Render (de pago).
-- Tras un despertar en frío, la primera petición puede tardar ~30–50 s; la app
-  reintenta sola cada 4 s, no hay que hacer nada.
-
-## 7. Seguridad
-
-- El panel está protegido por contraseña (`MANAGER_PASSWORD`) y usa tokens de
-  sesión de 12 h.
-- Los endpoints `/api/...` que consume la app no exigen contraseña (igual que
-  el host original). Cualquiera que conozca la URL podría simular un
-  dispositivo; revoca en el panel los `deviceId` que no reconozcas.
-- Usa HTTPS (Render lo da automáticamente). No cambies la APK a `http://`
-  simple salvo para pruebas locales.
-
-## 8. Probar localmente (opcional)
-
-```powershell
-cd host-manager
-node server.js
-# Panel: http://localhost:3000  (contraseña por defecto bdv-manager-2026)
-```
-
-Puedes simular un dispositivo con el navegador o curl:
-
-```
-http://localhost:3000/api/device/check?deviceId=Prueba%20PC%20[123456]
-```
-
----
-
-Después de desplegar, vuelve al `LEEME.md` principal y ejecuta el paso final
-para grabar tu URL dentro de la APK:
-
-```powershell
-..\rebuild-apk.ps1 -HostUrl https://TU-SERVICIO.onrender.com
-```# Blueprint de Render - BDV Auto Manager
-services:
-  - type: web
-    name: bdv-auto-manager
-    runtime: node
-    plan: free
-    buildCommand: npm install
-    startCommand: node server.js
-    envVars:
-      - key: MANAGER_PASSWORD
-        sync: false
-      - key: AUTO_APPROVE
-        value: "true"
-
