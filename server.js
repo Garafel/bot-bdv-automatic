@@ -7,7 +7,6 @@
 //   /api/update/check, /api/update/download
 // - Panel de manager: / (protegido por contrasena, ver MANAGER_PASSWORD)
 // - Persistencia: Upstash Redis (REST) con respaldo local en data/state.json
-// - Tasa BCV: https://ve.dolarapi.com (oficial y ultimo en USD/EUR)
 // ============================================================================
 
 'use strict';
@@ -294,13 +293,14 @@ async function consultarBcvApi(forzar = false) {
     return state.bcv.rate;
   }
 
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 8000);
   try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
     const res = await fetch(BCV_ENDPOINTS[source], {
       headers: { Accept: 'application/json' },
       signal: ctl.signal,
     });
+    clearTimeout(t);
     if (res.ok) {
       const j = await res.json();
       const valor = Number(j && (j.promedio || j.venta || j.compra)) || 0;
@@ -311,14 +311,12 @@ async function consultarBcvApi(forzar = false) {
           source,
           fechaActualizacion: String(j.fechaActualizacion || ''),
         };
-        programarGuardado(false);
+        programarGuardado(forzar);
         return valor;
       }
     }
   } catch (e) {
     console.error('Error consultando DolarApi:', e.message);
-  } finally {
-    clearTimeout(t);
   }
   return state.bcv.rate || 0;
 }
@@ -603,3 +601,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && ruta === '/api/update/check') {
+      const meta = leerMetaApk();
+      const versionCode = parseInt(u.searchParams.get('versionCode') || '0', 10) || 0;
+      if (meta && meta.versionCode > versionCode) {
+        return enviarJson(res, 200, {
+          hasUpdate: true,
+          latestVersionCode: meta.versionCode,
+          latestVersionName: meta.versionName || '',
+          downloadUrl: '/api/update/download',
+          changelog: meta.changelog || '',
+        });
+      }
+      return enviarJson(res, 200, {
+        hasUpdate: false,
+        latestVersionCode:
