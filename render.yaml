@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bdv-auto-manager
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: MANAGER_PASSWORD
+        sync: false
+      - key: AUTO_APPROVE
+        value: "true"
