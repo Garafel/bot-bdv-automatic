@@ -30,7 +30,6 @@
   html, body { background: var(--bg); color: var(--txt); min-height: 100vh; overflow-x: hidden; }
   .hidden { display: none !important; }
 
-  /* ---------- Botones & Inputs ---------- */
   button {
     cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px;
     font-size: 13px; font-weight: 600; display: inline-flex; align-items: center;
@@ -57,7 +56,6 @@
   input:focus, select:focus, textarea:focus { border-color: var(--acc); }
   label.fld { display: block; font-size: 12px; font-weight: 600; color: var(--mut); margin-bottom: 6px; }
 
-  /* ---------- Login ---------- */
   #login {
     min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
   }
@@ -71,7 +69,6 @@
   .login-sub { font-size: 13px; color: var(--mut); margin-top: -6px; }
   .err { color: #fca5a5; font-size: 12.5px; min-height: 16px; }
 
-  /* ---------- App Shell ---------- */
   #panel { display: flex; min-height: 100vh; width: 100%; }
 
   .sidebar {
@@ -114,7 +111,6 @@
     box-shadow: 0 0 0 3px rgba(34, 197, 94, .2);
   }
 
-  /* ---------- Main ---------- */
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .topbar {
     height: 60px; padding: 0 24px; background: rgba(15, 23, 42, .85);
@@ -128,7 +124,6 @@
 
   .content { padding: 22px 24px 40px; max-width: 1260px; width: 100%; margin: 0 auto; display: grid; gap: 18px; }
 
-  /* ---------- KPIs ---------- */
   .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   .kpi {
     background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius);
@@ -140,7 +135,6 @@
   .kpi-val { font-size: 22px; font-weight: 800; letter-spacing: -.02em; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
   .kpi-sub { font-size: 11.5px; color: var(--mut); }
 
-  /* ---------- Bulk Bar & Toolbar ---------- */
   .bulk-bar {
     background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius);
     padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;
@@ -161,7 +155,6 @@
     border-radius: 10px; padding: 12px 14px; font-size: 12.5px; color: #cbd5e1; line-height: 1.6;
   }
 
-  /* ---------- Device Cards ---------- */
   .dev-list { display: grid; gap: 14px; }
   .dev-card {
     background: var(--card); border: 1px solid var(--line-soft); border-radius: 14px;
@@ -213,7 +206,6 @@
   .cmd-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .monto-input { width: 140px !important; padding: 7px 10px !important; }
 
-  /* ---------- Cards & Tables ---------- */
   .card {
     background: var(--card); border: 1px solid var(--line-soft);
     border-radius: 14px; padding: 20px; display: grid; gap: 14px; align-content: start;
@@ -234,7 +226,6 @@
   table.clean td { padding: 11px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
   table.clean tr:last-child td { border-bottom: none; }
 
-  /* ---------- File Dropzone ---------- */
   .file-box {
     border: 1.5px dashed var(--line); border-radius: 10px; padding: 14px;
     background: var(--bg-elev); display: flex; align-items: center; justify-content: space-between;
@@ -245,10 +236,1269 @@
   .file-name { font-size: 13px; color: var(--txt); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-hint { font-size: 11.5px; color: var(--mut); margin-top: 2px; }
 
-  /* ---------- Eventos ---------- */
   .ev-list { display: grid; }
   .ev {
     display: grid; grid-template-columns: 145px 86px 1fr; gap: 12px; align-items: center;
     padding: 11px 6px; border-bottom: 1px solid var(--line-soft); font-size: 13px;
   }
-  .ev:last-child { border-bottom
+  .ev:last-child { border-bottom: none; }
+  .ev time { color: var(--mut); font-size: 11.5px; }
+  .ev-tag {
+    text-align: center; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
+  }
+  .t-compra { background: var(--ok-soft); color: #4ade80; }
+  .t-comando { background: var(--acc-soft); color: #60a5fa; }
+  .t-dispositivo { background: var(--warn-soft); color: #fbbf24; }
+  .t-primer-paso { background: rgba(167, 139, 250, .15); color: var(--purp); }
+  .t-sistema { background: rgba(148, 163, 184, .14); color: #cbd5e1; }
+
+  .logs {
+    background: #060a13; border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+    font-family: 'Cascadia Code', Consolas, monospace; font-size: 12px; line-height: 1.55;
+    min-height: 360px; max-height: 62vh; overflow: auto; white-space: pre-wrap; color: #9fb6d9;
+  }
+
+  .empty {
+    text-align: center; padding: 36px 20px; color: var(--mut); font-size: 13.5px;
+    background: var(--card); border: 1px dashed var(--line); border-radius: 14px;
+  }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, .68); backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 60;
+  }
+  .modal {
+    width: 100%; max-width: 460px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px; display: grid; gap: 14px;
+    max-height: 92vh; overflow-y: auto;
+  }
+  .lic-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .toast-wrap {
+    position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 80; max-width: 350px;
+  }
+  .toast {
+    background: var(--card-2); border: 1px solid var(--line); color: var(--txt);
+    padding: 11px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .4);
+  }
+  .toast.ok { border-color: rgba(34, 197, 94, .5); color: #86efac; }
+  .toast.err { border-color: rgba(239, 68, 68, .55); color: #fca5a5; }
+  .toast.info { border-color: rgba(59, 130, 246, .55); color: #93c5fd; }
+
+  @media (max-width: 960px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 780px) {
+    #panel { flex-direction: column; }
+    .sidebar {
+      width: 100%; height: auto; position: static; flex-direction: row;
+      align-items: center; padding: 10px 12px; overflow-x: auto; border-right: none;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .brand, .sidebar-foot { display: none; }
+    .nav-btn { width: auto; padding: 8px 12px; font-size: 12.5px; }
+    .mobile-logout { display: inline-flex; }
+    .topbar { padding: 0 14px; }
+    .content { padding: 16px 14px 32px; }
+    .ev { grid-template-columns: 1fr; gap: 4px; }
+    .ev-tag { width: fit-content; }
+    .form-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="login-box">
+    <div class="login-brand">BDV <span>Auto</span> · Manager</div>
+    <div class="login-sub">Ingresa la contraseña para administrar dispositivos</div>
+    <input type="password" id="pass" placeholder="Contraseña del manager" autocomplete="current-password">
+    <button class="btn-primary" style="padding:11px;width:100%" id="btn-login">Entrar al panel</button>
+    <div class="err" id="login-err"></div>
+  </div>
+</div>
+
+<div id="panel" class="hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-dot">B</div>
+      <div class="brand-name">BDV Auto <small>Host Manager</small></div>
+    </div>
+
+    <button class="nav-btn active" data-tab="dispositivos">📱 Dispositivos <span class="nav-count" id="nav-dev-count">0</span></button>
+    <button class="nav-btn" data-tab="compras">💰 Compras <span class="nav-count" id="nav-cmp-count">0</span></button>
+    <button class="nav-btn" data-tab="eventos">🧾 Eventos <span class="nav-count" id="nav-ev-count">0</span></button>
+    <button class="nav-btn" data-tab="logs">📜 Logs</button>
+    <button class="nav-btn" data-tab="config">⚙️ Tasa y OTA</button>
+
+    <div class="sidebar-foot">
+      <div class="sync-pill"><span class="dot-live"></span> Sincronización activa</div>
+      <button class="btn-ghost btn-sm" style="width:100%" id="btn-sound">🔕 Sonido: OFF</button>
+      <button class="btn-ghost btn-sm" style="width:100%" id="btn-logout">Cerrar sesión</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <h1 id="page-title">Dispositivos</h1>
+      <div class="topbar-right">
+        <span class="badge b-acc" id="top-apk">OTA: ninguna</span>
+        <button class="btn-ghost btn-sm mobile-logout" id="btn-sound-m">🔕</button>
+        <button class="btn-ghost btn-sm mobile-logout" id="btn-logout-m">Salir</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section id="tab-dispositivos" class="tab-view" style="display:grid;gap:16px">
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Dispositivos registrados</div>
+            <div class="kpi-val" id="kpi-total">0</div>
+            <div class="kpi-sub" id="kpi-allowed">0 activos · 0 vencidos</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Reportando en línea</div>
+            <div class="kpi-val" style="color:var(--ok)" id="kpi-online">0</div>
+            <div class="kpi-sub" id="kpi-running-sub">0 en carrera · 0 sin reporte</div>
+          </div>
+          <div class="kpi clickable" id="kpi-compras-card" title="Ver historial de compras">
+            <div class="kpi-label">Compras hoy</div>
+            <div class="kpi-val" style="color:var(--ok)" id="kpi-today-usd">$0</div>
+            <div class="kpi-sub" id="kpi-today-count">0 exitosas hoy →</div>
+          </div>
+          <div class="kpi clickable" id="kpi-bcv-card" title="Clic para configurar la tasa">
+            <div class="kpi-label">Tasa BCV activa</div>
+            <div class="kpi-val"><span id="kpi-bcv">—</span> <span class="badge b-mut" id="kpi-bcv-src">auto</span></div>
+            <div class="kpi-sub">Clic para ajustar tasa →</div>
+          </div>
+        </div>
+
+        <div class="bulk-bar">
+          <div class="bulk-title">⚡ Acciones masivas <span class="badge b-acc" id="bulk-eligible">0 elegibles en línea</span></div>
+          <div class="cmd-group">
+            <input class="monto-input" type="number" id="bulk-monto" step="1" min="0" max="500" placeholder="USD todos (0=auto)">
+            <button class="btn-ok btn-sm" data-bulk="START">▶ START todos</button>
+            <button class="btn-bad btn-sm" data-bulk="STOP">⏹ STOP todos</button>
+            <button class="btn-primary btn-sm" data-bulk="WAKE">💡 WAKE todos</button>
+            <button class="btn-warn btn-sm" data-bulk="UPDATE">⬆ UPDATE todos</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search-wrap">
+            <input type="text" id="dev-search" placeholder="Buscar por alias, nota, modelo o ID…">
+          </div>
+          <div class="chips" id="dev-filters">
+            <button class="chip active" data-filter="all">Todos</button>
+            <button class="chip" data-filter="online">Reportando</button>
+            <button class="chip" data-filter="offline">Sin reporte</button>
+            <button class="chip" data-filter="expiring">Licencia por vencer / vencida</button>
+            <button class="chip" data-filter="revoked">Revocados</button>
+          </div>
+          <button class="btn-ghost btn-sm" style="margin-left:auto" id="btn-toggle-help">? Reglas</button>
+        </div>
+
+        <div class="help-box hidden" id="help-box">
+          <b>Licencias:</b> cuando una fecha de vencimiento expira, el servidor bloquea el dispositivo automáticamente hasta que renueves su fecha en <b>Editar / Licencia</b>.<br>
+          <b>Acciones masivas:</b> se envían únicamente a dispositivos permitidos, con licencia vigente y reportando en los últimos 3 minutos.<br>
+          <b>Comandos:</b> <b>START</b> inicia carrera (monto en USD; 0 o vacío usa cálculo automático) · <b>STOP</b> detiene · <b>WAKE</b> despierta pantalla · <b>UPDATE</b> busca actualización OTA.
+        </div>
+
+        <div id="devices-list" class="dev-list">
+          <div class="empty">Cargando dispositivos…</div>
+        </div>
+      </section>
+
+      <section id="tab-compras" class="tab-view hidden" style="display:grid;gap:16px">
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Exitosas hoy</div>
+            <div class="kpi-val" style="color:var(--ok)" id="cmp-today-ok">0</div>
+            <div class="kpi-sub" id="cmp-today-fail">0 fallidas hoy</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Volumen USD hoy</div>
+            <div class="kpi-val" style="color:var(--ok)" id="cmp-today-usd">$0</div>
+            <div class="kpi-sub">Compras confirmadas hoy</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Histórico acumulado</div>
+            <div class="kpi-val" id="cmp-all-ok">0</div>
+            <div class="kpi-sub" id="cmp-all-fail">0 fallidas registradas</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">USD total histórico</div>
+            <div class="kpi-val" style="color:var(--acc)" id="cmp-all-usd">$0</div>
+            <div class="kpi-sub">Total confirmado</div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div style="min-width:220px;max-width:320px;flex:1">
+            <select id="cmp-dev-filter"><option value="">Todos los dispositivos</option></select>
+          </div>
+          <div class="chips" id="cmp-status-filters">
+            <button class="chip active" data-cmp-filter="all">Todas</button>
+            <button class="chip" data-cmp-filter="ok">Exitosas</button>
+            <button class="chip" data-cmp-filter="fail">Fallidas</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="tbl-wrap" id="compras-table-wrap">
+            <div class="empty">Aún no hay compras registradas.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-eventos" class="tab-view hidden" style="display:grid;gap:16px">
+        <div class="toolbar">
+          <div style="min-width:210px;max-width:290px;flex:1">
+            <select id="ev-dev-filter"><option value="">Todos los dispositivos</option></select>
+          </div>
+          <div class="chips" id="ev-filters">
+            <button class="chip active" data-ev-filter="all">Todos</button>
+            <button class="chip" data-ev-filter="compra">Compras</button>
+            <button class="chip" data-ev-filter="comando">Órdenes</button>
+            <button class="chip" data-ev-filter="primer-paso">Paso 1</button>
+            <button class="chip" data-ev-filter="dispositivo">Equipos</button>
+            <button class="chip" data-ev-filter="sistema">Sistema</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="ev-list" id="eventos-list">
+            <div class="empty">Sin eventos todavía.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-logs" class="tab-view hidden" style="display:grid;gap:16px">
+        <div class="card">
+          <div class="toolbar">
+            <div style="min-width:240px;flex:1;max-width:340px">
+              <select id="log-dev"><option value="">— Selecciona un dispositivo —</option></select>
+            </div>
+            <div style="min-width:180px;flex:1;max-width:260px">
+              <input type="text" id="log-search" placeholder="Filtrar texto en logs…">
+            </div>
+            <button class="btn-ghost btn-sm" id="btn-logs-refresh">Refrescar</button>
+            <button class="btn-ghost btn-sm" id="btn-logs-copy">Copiar</button>
+          </div>
+          <div class="logs" id="logs-view">Selecciona un dispositivo para ver sus logs.</div>
+        </div>
+      </section>
+
+      <section id="tab-config" class="tab-view hidden">
+        <div class="grid2">
+          <div class="card">
+            <div class="card-title">
+              <span>💱 Tasa BCV (DolarApi)</span>
+              <span class="badge b-acc" id="cfg-bcv-badge">—</span>
+            </div>
+            <p class="card-desc" id="cfg-bcv-fecha">
+              Fuente: ve.dolarapi.com (caché cada 15 min). La tasa manual tiene prioridad si está definida.
+            </p>
+            <div>
+              <label class="fld" for="bcv-source">Endpoint automático BCV</label>
+              <div class="row">
+                <select id="bcv-source" style="flex:1;min-width:200px">
+                  <option value="dolares_oficial">Dólar BCV — vigente del día (/v1/dolares/oficial)</option>
+                  <option value="dolares_ultimo">Dólar BCV — última publicada (/v1/dolares/oficial/ultimo)</option>
+                  <option value="euros_oficial">Euro BCV — vigente del día (/v1/euros/oficial)</option>
+                  <option value="euros_ultimo">Euro BCV — última publicada (/v1/euros/oficial/ultimo)</option>
+                </select>
+                <button class="btn-ghost btn-sm" id="btn-rate-refresh">🔄 Refrescar</button>
+              </div>
+            </div>
+            <div>
+              <label class="fld" for="rate">Tasa manual (Bs / USD)</label>
+              <input type="text" inputmode="decimal" id="rate" placeholder="Ej: 939.32">
+            </div>
+            <div class="row">
+              <button class="btn-primary" id="btn-rate-set">Fijar tasa manual</button>
+              <button class="btn-ghost" id="btn-rate-auto">Usar automática</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>⬆️ Actualización OTA de la app</span>
+              <span class="badge b-mut" id="cfg-apk-status">Sin APK</span>
+            </div>
+            <p class="card-desc" id="cfg-apk-meta">No hay ninguna APK publicada actualmente.</p>
+
+            <div class="form-grid">
+              <div>
+                <label class="fld" for="apk-vc">Version Code</label>
+                <input type="number" id="apk-vc" placeholder="Ej: 10">
+              </div>
+              <div>
+                <label class="fld" for="apk-vn">Version Name</label>
+                <input type="text" id="apk-vn" placeholder="Ej: 2.2">
+              </div>
+            </div>
+
+            <div>
+              <label class="fld" for="apk-cl">Changelog (opcional)</label>
+              <input type="text" id="apk-cl" placeholder="Cambios incluidos en esta versión">
+            </div>
+
+            <label class="file-box" for="apk-file">
+              <div style="min-width:0">
+                <div class="file-name" id="apk-file-name">Seleccionar archivo .apk</div>
+                <div class="file-hint">Debe firmarse con la misma clave (BDVAuto.keystore)</div>
+              </div>
+              <span class="btn-ghost btn-sm" style="pointer-events:none">Explorar</span>
+              <input type="file" id="apk-file" accept=".apk">
+            </label>
+
+            <div class="row">
+              <button class="btn-warn" id="btn-apk-upload">Publicar APK</button>
+              <button class="btn-danger-ghost" id="btn-apk-del">Quitar APK</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="edit-modal" class="modal-bg hidden">
+  <div class="modal">
+    <div class="card-title">✏️ Editar cliente y licencia</div>
+    <p class="card-desc" id="edit-dev-sub"></p>
+
+    <div>
+      <label class="fld" for="edit-alias">Nombre / Alias del cliente</label>
+      <input type="text" id="edit-alias" maxlength="80" placeholder="Ej: Juan Pérez - Teléfono 1">
+    </div>
+
+    <div>
+      <label class="fld" for="edit-notes">Notas (WhatsApp, plan, comentarios)</label>
+      <textarea id="edit-notes" maxlength="400" placeholder="Ej: Plan mensual · WhatsApp 0414..."></textarea>
+    </div>
+
+    <div>
+      <label class="fld">Vencimiento de licencia</label>
+      <div class="lic-presets">
+        <button type="button" class="btn-ghost btn-sm" data-add-days="7">+7 días</button>
+        <button type="button" class="btn-ghost btn-sm" data-add-days="15">+15 días</button>
+        <button type="button" class="btn-ghost btn-sm" data-add-days="30">+30 días</button>
+        <button type="button" class="btn-danger-ghost btn-sm" data-add-days="0">Sin límite</button>
+      </div>
+      <input type="date" id="edit-date">
+      <div class="card-desc" id="edit-lic-preview" style="margin-top:6px"></div>
+    </div>
+
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn-ghost" id="btn-edit-cancel">Cancelar</button>
+      <button class="btn-primary" id="btn-edit-save">Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
+<div id="revoke-modal" class="modal-bg hidden">
+  <div class="modal">
+    <div class="card-title">Revocar acceso al dispositivo</div>
+    <p class="card-desc" id="revoke-dev-label"></p>
+    <div>
+      <label class="fld" for="revoke-reason">Motivo (se mostrará en la app)</label>
+      <input type="text" id="revoke-reason" value="Acceso revocado por el administrador">
+    </div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn-ghost" id="btn-revoke-cancel">Cancelar</button>
+      <button class="btn-bad" id="btn-revoke-confirm">Revocar acceso</button>
+    </div>
+  </div>
+</div>
+
+<div id="delete-modal" class="modal-bg hidden">
+  <div class="modal">
+    <div class="card-title">🗑️ Eliminar dispositivo</div>
+    <p class="card-desc" id="delete-dev-label"></p>
+    <p class="card-desc">Se borrarán su alias, notas, licencia y logs del panel. Si la app vuelve a conectarse desde ese teléfono, se registrará como nuevo.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn-ghost" id="btn-delete-cancel">Cancelar</button>
+      <button class="btn-bad" id="btn-delete-confirm">Sí, eliminar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toasts"></div>
+
+<script>
+const API = '';
+let token = localStorage.getItem('bdv_token') || '';
+let soundEnabled = localStorage.getItem('bdv_sound') === '1';
+let activeTab = 'dispositivos';
+let devFilter = 'all';
+let devSearch = '';
+let cmpFilter = 'all';
+let cmpDevFilter = '';
+let evFilter = 'all';
+let evDevFilter = '';
+let logDevActual = '';
+let rawLogs = [];
+let rateDirty = false;
+let syncSeq = 0;
+let timerRefresco = null;
+let lastState = null;
+
+let initializedAlertState = false;
+let knownDeviceIds = new Set();
+let lastSeenCompraTs = 0;
+
+let pendingRevokeId = '';
+let pendingDeleteId = '';
+let pendingEditId = '';
+const montosGuardados = {};
+
+const TAB_TITLES = {
+  dispositivos: 'Dispositivos',
+  compras: 'Compras y estadísticas',
+  eventos: 'Eventos recientes',
+  logs: 'Logs del dispositivo',
+  config: 'Tasa BCV y Actualizaciones OTA'
+};
+
+const BCV_LABELS = {
+  dolares_oficial: 'USD hoy',
+  dolares_ultimo: 'USD últ.',
+  euros_oficial: 'EUR hoy',
+  euros_ultimo: 'EUR últ.'
+};
+
+function h(extra) { return Object.assign({ 'Authorization': 'Bearer ' + token }, extra || {}); }
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtUsd(n) {
+  const v = Number(n) || 0;
+  return '$' + (Number.isInteger(v) ? v.toLocaleString('es-VE') : v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+}
+
+function toast(msg, tipo = 'ok') {
+  const wrap = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast ' + tipo;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 3600);
+}
+
+function playBeep(tipo = 'compra') {
+  if (!soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = tipo === 'compra' ? [660, 880] : [523, 659];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.13;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    });
+  } catch (_) {}
+}
+
+function actualizarBotonSonido() {
+  document.getElementById('btn-sound').textContent = soundEnabled ? '🔔 Sonido: ON' : '🔕 Sonido: OFF';
+  document.getElementById('btn-sound-m').textContent = soundEnabled ? '🔔' : '🔕';
+}
+
+function toggleSonido() {
+  soundEnabled = !soundEnabled;
+  localStorage.setItem('bdv_sound', soundEnabled ? '1' : '0');
+  actualizarBotonSonido();
+  if (soundEnabled) {
+    playBeep('device');
+    toast('Alertas sonoras activadas', 'info');
+  } else {
+    toast('Alertas sonoras desactivadas', 'info');
+  }
+}
+
+function hace(ms) {
+  if (!ms) return 'nunca';
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 60) return 'hace ' + s + ' s';
+  if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
+  return 'hace ' + Math.floor(s / 3600) + ' h';
+}
+
+function etiquetaDispositivo(d) {
+  if (!d) return '';
+  return d.alias ? `${d.alias} · ${d.modelo || d.id}` : (d.modelo || d.id);
+}
+
+function infoLicencia(expiresAt) {
+  const exp = Number(expiresAt) || 0;
+  if (!exp) return { cls: 'b-mut', txt: '∞ Sin vencimiento', expired: false, soon: false };
+  const diffMs = exp - Date.now();
+  const fecha = new Date(exp).toLocaleDateString('es-VE');
+  if (diffMs <= 0) return { cls: 'b-bad', txt: `⛔ Vencida (${fecha})`, expired: true, soon: false };
+  const dias = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  if (dias <= 3) return { cls: 'b-warn', txt: `⏳ Vence en ${dias} d (${fecha})`, expired: false, soon: true };
+  return { cls: 'b-ok', txt: `📅 ${dias} días (${fecha})`, expired: false, soon: false };
+}
+
+function esHoy(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
+function dateToInput(ms) {
+  if (!ms || ms <= 0) return '';
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function inputToEndOfDayMs(str) {
+  if (!str) return 0;
+  const parts = str.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return 0;
+  return new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999).getTime();
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.getElementById('page-title').textContent = TAB_TITLES[tab] || tab;
+  document.querySelectorAll('.tab-view').forEach(el => {
+    el.classList.toggle('hidden', el.id !== 'tab-' + tab);
+  });
+  document.querySelectorAll('.nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  if (tab === 'logs' && logDevActual) cargarLogs();
+}
+
+async function login() {
+  const errEl = document.getElementById('login-err');
+  errEl.textContent = '';
+  const pass = document.getElementById('pass').value;
+  const r = await fetch(API + '/panel/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pass })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok && j.token) {
+    token = j.token;
+    localStorage.setItem('bdv_token', token);
+    iniciar();
+  } else {
+    errEl.textContent = j.error || 'Contraseña incorrecta';
+  }
+}
+
+function logout() {
+  if (timerRefresco) clearInterval(timerRefresco);
+  localStorage.removeItem('bdv_token');
+  location.reload();
+}
+
+function iniciar() {
+  actualizarBotonSonido();
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('panel').classList.remove('hidden');
+  refrescar();
+  if (!timerRefresco) timerRefresco = setInterval(refrescar, 2500);
+}
+
+function revisarAlertas(s) {
+  const devs = Object.values(s.devices || {});
+  const compras = s.compras || [];
+  const latestCompraTs = compras.length ? compras[0].ts : 0;
+
+  if (!initializedAlertState) {
+    knownDeviceIds = new Set(devs.map(d => d.id));
+    lastSeenCompraTs = latestCompraTs;
+    initializedAlertState = true;
+    return;
+  }
+
+  for (const d of devs) {
+    if (!knownDeviceIds.has(d.id)) {
+      knownDeviceIds.add(d.id);
+      playBeep('device');
+      toast(`Nuevo dispositivo: ${d.modelo || d.id}`, 'info');
+    }
+  }
+
+  if (latestCompraTs > lastSeenCompraTs) {
+    lastSeenCompraTs = latestCompraTs;
+    const c = compras[0];
+    playBeep('compra');
+    const who = c.alias || c.modelo || c.deviceId;
+    toast(`Compra (${c.status || 'reporte'}): ${who} · ${fmtUsd(c.monto)}`, c.ok ? 'ok' : 'err');
+  }
+}
+
+async function refrescar() {
+  if (!token) return;
+  const seq = ++syncSeq;
+  try {
+    const r = await fetch(API + '/panel/api/state', { headers: h() });
+    if (r.status === 401) { logout(); return; }
+    if (!r.ok) return;
+    const s = await r.json();
+    if (seq !== syncSeq) return;
+    revisarAlertas(s);
+    lastState = s;
+    pintar(s);
+  } catch (_) {}
+}
+
+function rellenarSelectDispositivos(selectId, devs, placeholder, currentVal) {
+  const sel = document.getElementById(selectId);
+  const sig = JSON.stringify(devs.map(d => [d.id, d.alias || '', d.modelo || '']));
+  if (sel.dataset.filled === sig) return;
+  sel.dataset.filled = sig;
+  sel.innerHTML = `<option value="">${esc(placeholder)}</option>` +
+    devs.map(d => `<option value="${esc(d.id)}">${esc(etiquetaDispositivo(d))}</option>`).join('');
+  if (currentVal && devs.some(d => d.id === currentVal)) sel.value = currentVal;
+}
+
+function pintar(s) {
+  const devs = Object.values(s.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+  const compras = s.compras || [];
+  const cStats = s.compraStats || { ok: 0, fail: 0, totalUsd: 0 };
+
+  const online = devs.filter(d => d.reportando).length;
+  const expired = devs.filter(d => d.expired).length;
+  const effectiveOk = devs.filter(d => d.effectiveAllowed).length;
+  const running = devs.filter(d => d.lastStatus && d.lastStatus.running).length;
+  const eligibleBulk = devs.filter(d => d.effectiveAllowed && d.reportando).length;
+
+  const comprasHoy = compras.filter(c => esHoy(c.ts));
+  const hoyOk = comprasHoy.filter(c => c.ok);
+  const hoyFail = comprasHoy.filter(c => !c.ok);
+  const hoyUsd = hoyOk.reduce((acc, c) => acc + (Number(c.monto) || 0), 0);
+
+  document.getElementById('nav-dev-count').textContent = devs.length;
+  document.getElementById('nav-cmp-count').textContent = compras.length;
+  document.getElementById('nav-ev-count').textContent = (s.eventos || []).length;
+
+  document.getElementById('kpi-total').textContent = devs.length;
+  document.getElementById('kpi-allowed').textContent = `${effectiveOk} activos · ${expired} vencidos`;
+  document.getElementById('kpi-online').textContent = online;
+  document.getElementById('kpi-running-sub').textContent = `${running} en carrera · ${devs.length - online} sin reporte`;
+  document.getElementById('kpi-today-usd').textContent = fmtUsd(hoyUsd);
+  document.getElementById('kpi-today-count').textContent = `${hoyOk.length} exitosas hoy →`;
+  document.getElementById('bulk-eligible').textContent = `${eligibleBulk} elegibles en línea`;
+
+  document.getElementById('cmp-today-ok').textContent = hoyOk.length;
+  document.getElementById('cmp-today-fail').textContent = `${hoyFail.length} fallidas hoy`;
+  document.getElementById('cmp-today-usd').textContent = fmtUsd(hoyUsd);
+  document.getElementById('cmp-all-ok').textContent = cStats.ok || 0;
+  document.getElementById('cmp-all-fail').textContent = `${cStats.fail || 0} fallidas registradas`;
+  document.getElementById('cmp-all-usd').textContent = fmtUsd(cStats.totalUsd || 0);
+
+  const bcvTxt = s.bcv > 0 ? s.bcv.toFixed(4) : '—';
+  const esManual = s.manualRate > 0;
+  const srcShort = BCV_LABELS[s.bcvSource] || 'auto';
+  document.getElementById('kpi-bcv').textContent = bcvTxt;
+  const srcBadge = document.getElementById('kpi-bcv-src');
+  srcBadge.textContent = esManual ? 'manual' : srcShort;
+  srcBadge.className = 'badge ' + (esManual ? 'b-warn' : 'b-acc');
+
+  document.getElementById('cfg-bcv-badge').textContent = `${bcvTxt} Bs (${esManual ? 'manual' : srcShort})`;
+  const srcSel = document.getElementById('bcv-source');
+  if (srcSel && document.activeElement !== srcSel && s.bcvSource) {
+    srcSel.value = s.bcvSource;
+  }
+  const fechaEl = document.getElementById('cfg-bcv-fecha');
+  if (fechaEl) {
+    const fTxt = s.bcvFecha ? new Date(s.bcvFecha).toLocaleString('es-VE') : 'sin fecha';
+    const autoTxt = s.bcvAutoRate > 0 ? s.bcvAutoRate.toFixed(4) : '—';
+    fechaEl.textContent = `DolarApi automático: ${autoTxt} Bs · Actualizado BCV: ${fTxt}. La tasa manual tiene prioridad si está definida.`;
+  }
+
+  const rateEl = document.getElementById('rate');
+  if (!rateDirty && document.activeElement !== rateEl) {
+    rateEl.value = esManual ? s.manualRate : '';
+  }
+
+  const apkLabel = s.apk ? 'OTA: v' + (s.apk.versionName || s.apk.versionCode) : 'OTA: ninguna';
+  document.getElementById('top-apk').textContent = apkLabel;
+  document.getElementById('cfg-apk-status').textContent = s.apk ? 'v' + (s.apk.versionName || s.apk.versionCode) : 'Sin APK';
+  document.getElementById('cfg-apk-status').className = 'badge ' + (s.apk ? 'b-ok' : 'b-mut');
+  document.getElementById('cfg-apk-meta').textContent = s.apk
+    ? `Publicada: ${s.apk.filename} · v${s.apk.versionName || s.apk.versionCode} (${(s.apk.size / 1024).toFixed(0)} KB) · ${hace(s.apk.uploadedAt)}`
+    : 'No hay ninguna APK publicada actualmente.';
+
+  rellenarSelectDispositivos('log-dev', devs, '— Selecciona un dispositivo —', logDevActual);
+  rellenarSelectDispositivos('cmp-dev-filter', devs, 'Todos los dispositivos', cmpDevFilter);
+  rellenarSelectDispositivos('ev-dev-filter', devs, 'Todos los dispositivos', evDevFilter);
+
+  pintarDispositivos(devs);
+  pintarCompras(compras, s.devices || {});
+  pintarEventos(s.eventos || [], s.devices || {});
+}
+
+function pintarDispositivos(devs) {
+  const listEl = document.getElementById('devices-list');
+  const active = document.activeElement;
+  const focusedId = (active && active.matches && active.matches('input[data-monto-id]')) ? active.dataset.montoId : null;
+
+  const q = devSearch.trim().toLowerCase();
+  const filtrados = devs.filter(d => {
+    const lic = infoLicencia(d.expiresAt);
+    if (devFilter === 'online' && !d.reportando) return false;
+    if (devFilter === 'offline' && d.reportando) return false;
+    if (devFilter === 'revoked' && d.allowed) return false;
+    if (devFilter === 'expiring' && !lic.expired && !lic.soon) return false;
+    if (q) {
+      const hay = `${d.alias || ''} ${d.notes || ''} ${d.modelo || ''} ${d.androidId || ''} ${d.id || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!devs.length) {
+    listEl.innerHTML = '<div class="empty">Aún no hay dispositivos conectados. Abre la APK apuntando a este host y aparecerá aquí automáticamente.</div>';
+    return;
+  }
+  if (!filtrados.length) {
+    listEl.innerHTML = '<div class="empty">Ningún dispositivo coincide con el filtro actual.</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtrados.map(d => {
+    const st = d.lastStatus || {};
+    const stats = d.stats || { ok: 0, fail: 0, totalUsd: 0 };
+    const running = !!st.running;
+    const reportando = !!d.reportando;
+    const modelo = d.modelo || d.id;
+    const lic = infoLicencia(d.expiresAt);
+    const valMonto = montosGuardados[d.id] ?? '';
+    const resumenCompras = `${stats.ok || 0} ok · ${stats.fail || 0} fallos (${fmtUsd(stats.totalUsd || 0)})`;
+
+    return `<article class="dev-card">
+      <div class="dev-head">
+        <div>
+          <div class="dev-title">
+            <span>${esc(d.alias || modelo)}</span>
+            ${d.alias ? `<span class="dev-model-tag">(${esc(modelo)})</span>` : ''}
+          </div>
+          <div class="dev-meta">ID: ${esc(d.androidId || d.id)} · App v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · Último reporte ${hace(d.lastSeen)}${d.lastCommandAt ? ' · Última orden ' + hace(d.lastCommandAt) : ''}</div>
+        </div>
+        <div class="badges">
+          <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+          <span class="badge ${lic.cls}">${esc(lic.txt)}</span>
+          <span class="badge ${reportando ? 'b-acc' : 'b-bad'}">${reportando ? '● Reportando' : '● Sin reporte ≥3 min'}</span>
+          <span class="badge ${running ? 'b-warn' : 'b-mut'}">${running ? '▶ En carrera' : 'Inactiva'}</span>
+        </div>
+      </div>
+
+      ${d.notes ? `<div class="dev-notes">📝 ${esc(d.notes)}</div>` : ''}
+      ${lic.expired ? '<div class="dev-alert">⛔ Licencia vencida: el servidor está bloqueando automáticamente este equipo hasta renovar su fecha.</div>' : ''}
+      ${!reportando ? '<div class="dev-alert">Funciones desactivadas automáticamente por falta de reporte en los últimos 3 minutos.</div>' : ''}
+      ${d.reason ? `<div class="dev-alert">Motivo de bloqueo: ${esc(d.reason)}</div>` : ''}
+      ${d.pendingCommand ? `<div class="dev-pending">⏳ Orden pendiente en cola: <b>${esc(d.pendingCommand.command)}</b>${d.pendingCommand.monto ? ' (' + esc(d.pendingCommand.monto) + ' USD)' : ''}</div>` : ''}
+
+      <div class="dev-stats">
+        <div><div class="stat-k">Pantalla</div><div class="stat-v">${esc(st.screen || '—')}</div></div>
+        <div><div class="stat-k">Monto reportado</div><div class="stat-v">${st.monto ? esc(st.monto) + ' USD' : '—'}</div></div>
+        <div><div class="stat-k">Detalles</div><div class="stat-v">${esc(st.details || '—')}</div></div>
+        <div><div class="stat-k">Compras acumuladas</div><div class="stat-v">${esc(resumenCompras)}</div></div>
+      </div>
+
+      <div class="dev-actions">
+        <div class="cmd-group">
+          <input class="monto-input" type="number" data-monto-id="${esc(d.id)}" value="${esc(valMonto)}" step="1" min="0" max="500" placeholder="USD (0=auto)">
+          <button class="btn-ok btn-sm" data-action="START" data-id="${esc(d.id)}">▶ START</button>
+          <button class="btn-bad btn-sm" data-action="STOP" data-id="${esc(d.id)}">⏹ STOP</button>
+          <button class="btn-primary btn-sm" data-action="WAKE" data-id="${esc(d.id)}">💡 WAKE</button>
+          <button class="btn-warn btn-sm" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
+        </div>
+        <div class="cmd-group">
+          <button class="btn-ghost btn-sm" data-action="EDIT" data-id="${esc(d.id)}">✏️ Editar / Licencia</button>
+          <button class="btn-ghost btn-sm" data-action="LOGS" data-id="${esc(d.id)}">📜 Logs</button>
+          <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-sm" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
+          <button class="btn-danger-ghost btn-sm" data-action="DELETE" data-id="${esc(d.id)}" title="Eliminar dispositivo">🗑️</button>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+
+  if (focusedId !== null) {
+    for (const inp of listEl.querySelectorAll('input[data-monto-id]')) {
+      if (inp.dataset.montoId === focusedId) { inp.focus(); break; }
+    }
+  }
+}
+
+function pintarCompras(compras, devicesMap) {
+  const wrap = document.getElementById('compras-table-wrap');
+  const filtradas = compras.filter(c => {
+    if (cmpDevFilter && c.deviceId !== cmpDevFilter) return false;
+    if (cmpFilter === 'ok' && !c.ok) return false;
+    if (cmpFilter === 'fail' && c.ok) return false;
+    return true;
+  });
+
+  if (!filtradas.length) {
+    wrap.innerHTML = '<div class="empty">No hay compras que coincidan con el filtro actual.</div>';
+    return;
+  }
+
+  wrap.innerHTML = `<table class="clean">
+    <thead><tr>
+      <th>Fecha y hora</th><th>Cliente / Equipo</th><th>Estado</th><th>Monto</th><th>Tasa</th><th>Operación / Detalles</th>
+    </tr></thead>
+    <tbody>
+      ${filtradas.map(c => {
+        const d = devicesMap[c.deviceId];
+        const label = d ? (d.alias || d.modelo || d.id) : (c.alias || c.modelo || c.deviceId);
+        return `<tr>
+          <td style="white-space:nowrap;color:var(--mut);font-size:12px">${new Date(c.ts).toLocaleString('es-VE')}</td>
+          <td><b>${esc(label)}</b></td>
+          <td><span class="badge ${c.ok ? 'b-ok' : 'b-bad'}">${esc(c.status || (c.ok ? 'OK' : 'FALLO'))}</span></td>
+          <td><b>${fmtUsd(c.monto)}</b></td>
+          <td>${esc(c.tasa || '—')}</td>
+          <td style="color:var(--mut);font-size:12px">${esc([c.operacion, c.detalles].filter(Boolean).join(' · ') || '—')}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+  </table>`;
+}
+
+function descEvento(e, devicesMap) {
+  const d = devicesMap && devicesMap[e.deviceId];
+  const who = d ? (d.alias || d.modelo || e.deviceId) : (e.deviceId || 'Servidor');
+  if (e.tipo === 'compra') return `${who}: ${e.data.status || ''} ${e.data.monto ? e.data.monto + ' USD' : ''} ${e.data.tasa ? '@ ' + e.data.tasa : ''} ${e.data.operacion || ''} ${e.data.detalles || ''}`.trim();
+  if (e.tipo === 'comando') return `${who}: ${e.data.command} ${e.data.monto ? e.data.monto + ' USD' : ''} — ${e.data.info}`;
+  return `${who}: ${e.data.info || JSON.stringify(e.data)}`;
+}
+
+function pintarEventos(eventos, devicesMap) {
+  const mapTipo = { compra: 'COMPRA', comando: 'ORDEN', dispositivo: 'EQUIPO', 'primer-paso': 'PASO 1', sistema: 'SISTEMA' };
+  const filtrados = eventos.filter(e => {
+    if (evFilter !== 'all' && e.tipo !== evFilter) return false;
+    if (evDevFilter && e.deviceId !== evDevFilter) return false;
+    return true;
+  });
+  const el = document.getElementById('eventos-list');
+  el.innerHTML = filtrados.length
+    ? filtrados.map(e => `<div class="ev">
+        <time>${new Date(e.ts).toLocaleString('es-VE')}</time>
+        <span class="ev-tag t-${esc(e.tipo)}">${esc(mapTipo[e.tipo] || e.tipo)}</span>
+        <div>${esc(descEvento(e, devicesMap))}</div>
+      </div>`).join('')
+    : '<div class="empty">No hay eventos en esta categoría.</div>';
+}
+
+function obtenerMonto(id) {
+  const v = parseFloat(montosGuardados[id] ?? '');
+  return isFinite(v) && v > 0 ? Math.min(v, 500) : 0;
+}
+
+async function comando(id, cmd, monto) {
+  const r = await fetch(API + '/panel/api/command', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Error al enviar orden', 'err');
+  toast(`Orden ${cmd} enviada a la cola`, 'ok');
+  refrescar();
+}
+
+async function comandoMasivo(cmd) {
+  const montoRaw = parseFloat(document.getElementById('bulk-monto').value);
+  const monto = isFinite(montoRaw) && montoRaw > 0 ? Math.min(montoRaw, 500) : 0;
+  if (!confirm(`¿Enviar ${cmd}${cmd === 'START' && monto > 0 ? ' (' + monto + ' USD)' : ''} a TODOS los dispositivos permitidos y en línea?`)) return;
+
+  const r = await fetch(API + '/panel/api/command-all', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ command: cmd, monto, onlyOnline: true })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Error en orden masiva', 'err');
+  if (!j.count) return toast('No había dispositivos elegibles en línea', 'info');
+  toast(`Orden ${cmd} enviada a ${j.count} dispositivo(s)`, 'ok');
+  refrescar();
+}
+
+async function enviarAllow(id, allowed, reason) {
+  const r = await fetch(API + '/panel/api/allow', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id, allowed, reason })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Error al actualizar acceso', 'err');
+  toast(allowed ? 'Dispositivo permitido' : 'Acceso revocado', 'ok');
+  refrescar();
+}
+
+function actualizarPreviewLicencia() {
+  const val = document.getElementById('edit-date').value;
+  const el = document.getElementById('edit-lic-preview');
+  if (!val) {
+    el.textContent = 'Estado: sin fecha de vencimiento (acceso permanente mientras esté permitido).';
+    return;
+  }
+  const ms = inputToEndOfDayMs(val);
+  const info = infoLicencia(ms);
+  el.textContent = `Estado seleccionado: ${info.txt}`;
+}
+
+function abrirModalEditar(id) {
+  const d = lastState && lastState.devices && lastState.devices[id];
+  if (!d) return;
+  pendingEditId = id;
+  document.getElementById('edit-dev-sub').textContent = `Modelo: ${d.modelo || id} · ID: ${d.androidId || id}`;
+  document.getElementById('edit-alias').value = d.alias || '';
+  document.getElementById('edit-notes').value = d.notes || '';
+  document.getElementById('edit-date').value = dateToInput(d.expiresAt);
+  actualizarPreviewLicencia();
+  document.getElementById('edit-modal').classList.remove('hidden');
+  document.getElementById('edit-alias').focus();
+}
+
+function cerrarModalEditar() {
+  pendingEditId = '';
+  document.getElementById('edit-modal').classList.add('hidden');
+}
+
+async function guardarEdicion() {
+  if (!pendingEditId) return;
+  const alias = document.getElementById('edit-alias').value.trim();
+  const notes = document.getElementById('edit-notes').value.trim();
+  const dateVal = document.getElementById('edit-date').value;
+  const expiresAt = dateVal ? inputToEndOfDayMs(dateVal) : 0;
+
+  const r = await fetch(API + '/panel/api/device/meta', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: pendingEditId, alias, notes, expiresAt })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'No se pudo guardar', 'err');
+  cerrarModalEditar();
+  toast('Ficha y licencia actualizadas', 'ok');
+  refrescar();
+}
+
+function abrirModalRevocar(id, label) {
+  pendingRevokeId = id;
+  document.getElementById('revoke-dev-label').textContent = `Dispositivo: ${label}`;
+  document.getElementById('revoke-reason').value = 'Acceso revocado por el administrador';
+  document.getElementById('revoke-modal').classList.remove('hidden');
+  document.getElementById('revoke-reason').focus();
+}
+
+function cerrarModalRevocar() {
+  pendingRevokeId = '';
+  document.getElementById('revoke-modal').classList.add('hidden');
+}
+
+function abrirModalEliminar(id) {
+  const d = lastState && lastState.devices && lastState.devices[id];
+  pendingDeleteId = id;
+  document.getElementById('delete-dev-label').textContent = `¿Seguro que deseas eliminar a "${d ? (d.alias || d.modelo || id) : id}" (${id})?`;
+  document.getElementById('delete-modal').classList.remove('hidden');
+}
+
+function cerrarModalEliminar() {
+  pendingDeleteId = '';
+  document.getElementById('delete-modal').classList.add('hidden');
+}
+
+async function confirmarEliminar() {
+  if (!pendingDeleteId) return;
+  const id = pendingDeleteId;
+  cerrarModalEliminar();
+  const r = await fetch(API + '/panel/api/device/delete', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId: id })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Error al eliminar', 'err');
+  knownDeviceIds.delete(id);
+  toast('Dispositivo eliminado', 'ok');
+  refrescar();
+}
+
+async function setRate(v) {
+  let rate = 0;
+  if (v !== 0) {
+    const raw = document.getElementById('rate').value.trim().replace(',', '.');
+    rate = parseFloat(raw);
+    if (!isFinite(rate) || rate <= 0) return toast('Ingresa una tasa válida mayor a 0', 'err');
+  }
+  syncSeq++;
+  const r = await fetch(API + '/panel/api/rate', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ rate })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'No se pudo guardar la tasa', 'err');
+  rateDirty = false;
+  if (rate === 0) document.getElementById('rate').value = '';
+  toast(rate > 0 ? `Tasa manual fijada en ${rate}` : 'Tasa cambiada a automática', 'ok');
+  refrescar();
+}
+
+async function uploadApk() {
+  const f = document.getElementById('apk-file').files[0];
+  const vc = parseInt(document.getElementById('apk-vc').value, 10);
+  if (!f) return toast('Selecciona un archivo .apk primero', 'err');
+  if (!vc) return toast('Indica un Version Code válido', 'err');
+
+  const btn = document.getElementById('btn-apk-upload');
+  btn.disabled = true;
+  btn.textContent = 'Subiendo…';
+  try {
+    const buf = await f.arrayBuffer();
+    const r = await fetch(API + '/panel/api/apk', {
+      method: 'POST',
+      headers: h({
+        'X-Filename': f.name,
+        'X-Version-Code': String(vc),
+        'X-Version-Name': document.getElementById('apk-vn').value,
+        'X-Changelog': document.getElementById('apk-cl').value
+      }),
+      body: buf
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(j.error || 'Error al subir APK', 'err');
+    toast('APK publicada correctamente', 'ok');
+    refrescar();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Publicar APK';
+  }
+}
+
+async function delApk() {
+  if (!confirm('¿Quitar la APK publicada? Los dispositivos no verán actualizaciones.')) return;
+  const r = await fetch(API + '/panel/api/apk/borrar', { method: 'POST', headers: h() });
+  if (!r.ok) return toast('Error al quitar APK', 'err');
+  toast('APK eliminada', 'ok');
+  refrescar();
+}
+
+function pintarLogs() {
+  const q = document.getElementById('log-search').value.trim().toLowerCase();
+  const el = document.getElementById('logs-view');
+  if (!logDevActual) { el.textContent = 'Selecciona un dispositivo para ver sus logs.'; return; }
+  const lineas = q ? rawLogs.filter(l => l.toLowerCase().includes(q)) : rawLogs;
+  el.textContent = lineas.length ? lineas.join('\n') : 'Sin logs que coincidan.';
+}
+
+async function cargarLogs() {
+  const id = document.getElementById('log-dev').value;
+  logDevActual = id;
+  if (!id) { rawLogs = []; pintarLogs(); return; }
+  document.getElementById('logs-view').textContent = 'Cargando logs…';
+  const r = await fetch(API + '/panel/api/logs?deviceId=' + encodeURIComponent(id), { headers: h() });
+  const j = await r.json().catch(() => ({ logs: [] }));
+  rawLogs = j.logs || [];
+  pintarLogs();
+}
+
+document.getElementById('btn-login').addEventListener('click', login);
+document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+document.getElementById('btn-logout').addEventListener('click', logout);
+document.getElementById('btn-logout-m').addEventListener('click', logout);
+document.getElementById('btn-sound').addEventListener('click', toggleSonido);
+document.getElementById('btn-sound-m').addEventListener('click', toggleSonido);
+
+document.querySelectorAll('.nav-btn').forEach(b => {
+  b.addEventListener('click', () => switchTab(b.dataset.tab));
+});
+
+document.getElementById('kpi-compras-card').addEventListener('click', () => switchTab('compras'));
+document.getElementById('kpi-bcv-card').addEventListener('click', () => {
+  switchTab('config');
+  setTimeout(() => document.getElementById('rate').focus(), 60);
+});
+
+document.querySelectorAll('button[data-bulk]').forEach(btn => {
+  btn.addEventListener('click', () => comandoMasivo(btn.dataset.bulk));
+});
+
+document.getElementById('dev-search').addEventListener('input', e => {
+  devSearch = e.target.value;
+  if (lastState) pintarDispositivos(Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen));
+});
+
+document.getElementById('dev-filters').addEventListener('click', e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  devFilter = btn.dataset.filter;
+  document.querySelectorAll('#dev-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
+  if (lastState) pintarDispositivos(Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen));
+});
+
+document.getElementById('cmp-dev-filter').addEventListener('change', e => {
+  cmpDevFilter = e.target.value;
+  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {});
+});
+
+document.getElementById('cmp-status-filters').addEventListener('click', e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  cmpFilter = btn.dataset.cmpFilter;
+  document.querySelectorAll('#cmp-status-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
+  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {});
+});
+
+document.getElementById('ev-dev-filter').addEventListener('change', e => {
+  evDevFilter = e.target.value;
+  if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
+});
+
+document.getElementById('ev-filters').addEventListener('click', e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  evFilter = btn.dataset.evFilter;
+  document.querySelectorAll('#ev-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
+  if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
+});
+
+document.getElementById('btn-toggle-help').addEventListener('click', () => {
+  document.getElementById('help-box').classList.toggle('hidden');
+});
+
+const devicesList = document.getElementById('devices-list');
+devicesList.addEventListener('input', e => {
+  const inp = e.target.closest('input[data-monto-id]');
+  if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
+});
+devicesList.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const action = btn.dataset.action;
+  if (action === 'toggle-allow') {
+    if (btn.dataset.nextAllowed === '1') enviarAllow(id, true, '');
+    else abrirModalRevocar(id, btn.dataset.model || id);
+  } else if (action === 'EDIT') {
+    abrirModalEditar(id);
+  } else if (action === 'DELETE') {
+    abrirModalEliminar(id);
+  } else if (action === 'LOGS') {
+    logDevActual = id;
+    document.getElementById('log-dev').value = id;
+    switchTab('logs');
+  } else if (action === 'START') {
+    comando(id, 'START', obtenerMonto(id));
+  } else if (['STOP', 'WAKE', 'UPDATE'].includes(action)) {
+    comando(id, action, 0);
+  }
+});
+
+document.querySelectorAll('.lic-presets button[data-add-days]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const days = parseInt(btn.dataset.addDays, 10);
+    if (!days) {
+      document.getElementById('edit-date').value = '';
+    } else {
+      const curMs = inputToEndOfDayMs(document.getElementById('edit-date').value);
+      const base = curMs > Date.now() ? curMs : Date.now();
+      document.getElementById('edit-date').value = dateToInput(base + days * 24 * 60 * 60 * 1000);
+    }
+    actualizarPreviewLicencia();
+  });
+});
+document.getElementById('edit-date').addEventListener('change', actualizarPreviewLicencia);
+document.getElementById('btn-edit-cancel').addEventListener('click', cerrarModalEditar);
+document.getElementById('btn-edit-save').addEventListener('click', guardarEdicion);
+
+document.getElementById('btn-revoke-cancel').addEventListener('click', cerrarModalRevocar);
+document.getElementById('btn-revoke-confirm').addEventListener('click', () => {
+  const reason = document.getElementById('revoke-reason').value.trim() || 'Acceso revocado por el administrador';
+  const id = pendingRevokeId;
+  cerrarModalRevocar();
+  if (id) enviarAllow(id, false, reason);
+});
+
+document.getElementById('btn-delete-cancel').addEventListener('click', cerrarModalEliminar);
+document.getElementById('btn-delete-confirm').addEventListener('click', confirmarEliminar);
+
+document.getElementById('bcv-source').addEventListener('change', async (e) => {
+  const source = e.target.value;
+  syncSeq++;
+  const r = await fetch(API + '/panel/api/rate', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ source })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Error cambiando fuente BCV', 'err');
+  toast(`Fuente BCV actualizada (${j.bcv && j.bcv.rate ? j.bcv.rate.toFixed(4) : 'OK'})`, 'ok');
+  refrescar();
+});
+
+document.getElementById('btn-rate-refresh').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-rate-refresh');
+  btn.disabled = true;
+  try {
+    syncSeq++;
+    const r = await fetch(API + '/panel/api/rate', {
+      method: 'POST',
+      headers: h({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ refresh: true })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(j.error || 'Error consultando DolarApi', 'err');
+    toast(`Tasa BCV refrescada: ${j.bcv && j.bcv.rate ? j.bcv.rate.toFixed(4) : '—'}`, 'ok');
+    refrescar();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('rate').addEventListener('input', () => { rateDirty = true; });
+document.getElementById('rate').addEventListener('keydown', e => { if (e.key === 'Enter') setRate(); });
+document.getElementById('btn-rate-set').addEventListener('click', () => setRate());
+document.getElementById('btn-rate-auto').addEventListener('click', () => setRate(0));
+
+document.getElementById('apk-file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  document.getElementById('apk-file-name').textContent = f
+    ? `${f.name} (${(f.size / (1024 * 1024)).toFixed(2)} MB)`
+    : 'Seleccionar archivo .apk';
+});
+document.getElementById('btn-apk-upload').addEventListener('click', uploadApk);
+document.getElementById('btn-apk-del').addEventListener('click', delApk);
+
+document.getElementById('log-dev').addEventListener('change', cargarLogs);
+document.getElementById('log-search').addEventListener('input', pintarLogs);
+document.getElementById('btn-logs-refresh').addEventListener('click', cargarLogs);
+document.getElementById('btn-logs-copy').addEventListener('click', () => {
+  const txt = document.getElementById('logs-view').textContent;
+  navigator.clipboard.writeText(txt).then(() => toast('Logs copiados al portapapeles', 'ok'));
+});
+
+if (token) {
+  fetch(API + '/panel/api/state', { headers: h() })
+    .then(r => { if (r.ok) iniciar(); else logout(); })
+    .catch(() => {});
+}
+</script>
+</body>
+</html>
