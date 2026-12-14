@@ -1,16 +1,12 @@
 // ============================================================================
 // BDV Auto — HOST MANAGER
 // ----------------------------------------------------------------------------
-// Este es el servidor (el "host") al que la APK BDV Auto se reporta y del que
-// recibe las ordenes del manager: START / STOP / WAKE / UPDATE, ademas de la
-// aprobacion/revocacion de dispositivos, la tasa BCV y las actualizaciones OTA.
-//
 // - Sin dependencias externas: solo Node.js >= 18.
 // - Endpoints de la app: /health, /api/device/check, /api/status,
 //   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
 //   /api/update/check, /api/update/download
-// - Panel de manager: /  (protegido por contrasena, ver MANAGER_PASSWORD)
-// - Persistencia: data/state.json (se pierde al redesplegar; ver README)
+// - Panel de manager: / (protegido por contrasena, ver MANAGER_PASSWORD)
+// - Persistencia: Upstash Redis (REST) con respaldo local en data/state.json
 // ============================================================================
 
 'use strict';
@@ -22,7 +18,7 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
-const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true'; // nuevos dispositivos permitidos por defecto
+const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true';
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -31,20 +27,37 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const APK_META_FILE = path.join(APK_DIR, 'meta.json');
 const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
 
-const MAX_EVENTOS = 300;
-const MAX_LOGS_POR_DISPOSITIVO = 400;
+const MAX_DEVICES = 500;
+const MAX_DEVICE_ID_LEN = 120;
+const MAX_EVENTOS = 150;
+const MAX_LOGS_POR_DISPOSITIVO = 80;
 const BCV_CACHE_MS = 15 * 60 * 1000;
-const HEARTBEAT_MS = 3 * 60 * 1000; // sin reporte > 3 min => funciones desactivadas
+const HEARTBEAT_MS = 3 * 60 * 1000;
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_INTENTOS = 10;
 
 // ---------------------------------------------------------------------------
 // Estado
 // ---------------------------------------------------------------------------
 let state = {
-  devices: {},     // id -> dispositivo
-  eventos: [],    // ultimos eventos (compras, pasos, comandos)
-  manualRate: 0,  // tasa BCV manual del manager (0 = automatica)
+  devices: {},
+  eventos: [],
+  manualRate: 0,
   bcv: { rate: 0, ts: 0 },
 };
+
+function limpiarDeviceId(raw) {
+  const id = String(raw || '').trim();
+  if (!id || id.length > MAX_DEVICE_ID_LEN) return '';
+  return id;
+}
+
+function parseModelo(id) {
+  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
+  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
+  return { modelo: String(id || '').trim(), androidId: '' };
+}
 
 function nuevoDispositivo(id) {
   const info = parseModelo(id);
@@ -56,35 +69,35 @@ function nuevoDispositivo(id) {
     reason: '',
     firstSeen: Date.now(),
     lastSeen: 0,
-    lastStatus: null,      // ultimo POST /api/status
-    lastCompra: null,     // ultimo POST /api/compra
-    lastPrimerPaso: null, // ultimo POST /api/primer-paso
+    lastStatus: null,
+    lastCompra: null,
+    lastPrimerPaso: null,
     appVersion: '',
     appVersionCode: 0,
-    pendingCommand: null,  // {command, monto, commandId}
+    pendingCommand: null,
     lastCommandId: '',
     lastCommandAt: 0,
     logs: [],
   };
 }
 
-// El deviceId de la app es "Marca Modelo [ultimos 6 del android_id]"
-function parseModelo(id) {
-  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
-  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
-  return { modelo: String(id || '').trim(), androidId: '' };
-}
-
-function getDevice(id, crear) {
+function getDevice(rawId, crear) {
+  const id = limpiarDeviceId(rawId);
+  if (!id) return null;
   if (!state.devices[id] && crear) {
+    if (Object.keys(state.devices).length >= MAX_DEVICES) return null;
     state.devices[id] = nuevoDispositivo(id);
     agregarEvento('dispositivo', id, { info: 'Dispositivo registrado' });
   }
-  return state.devices[id];
+  return state.devices[id] || null;
 }
 
 function normalizarDispositivos() {
   for (const id of Object.keys(state.devices)) {
+    if (!id.trim()) {
+      delete state.devices[id];
+      continue;
+    }
     const d = state.devices[id];
     if (d.modelo === undefined) {
       const info = parseModelo(id);
@@ -97,34 +110,108 @@ function normalizarDispositivos() {
 function agregarEvento(tipo, deviceId, data) {
   state.eventos.unshift({ ts: Date.now(), tipo, deviceId, data });
   if (state.eventos.length > MAX_EVENTOS) state.eventos.length = MAX_EVENTOS;
-  programarGuardado();
+  programarGuardado(true);
 }
 
 // ---------------------------------------------------------------------------
-// Persistencia (JSON)
+// Persistencia (Upstash Redis + respaldo local)
 // ---------------------------------------------------------------------------
-let saveTimer = null;
-function programarGuardado() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STATE_FILE, JSON.stringify(state));
-    } catch (e) {
-      console.error('No se pudo guardar el estado:', e.message);
-    }
-  }, 3000);
-}
+const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
+const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const STATE_KEY = 'bdv_auto_state';
+const UPSTASH_THROTTLE_MS = 60 * 1000; // reportes rutinarios maximo 1 vez por minuto
 
-function cargarEstado() {
+async function upstashCmd(comando) {
+  if (!UPSTASH_URL || !UPSTASH_TOKEN) return null;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
   try {
-    if (fs.existsSync(STATE_FILE)) {
-      state = Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')));
-      console.log('Estado restaurado desde', STATE_FILE);
+    const res = await fetch(UPSTASH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${UPSTASH_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(comando),
+      signal: ctl.signal,
+    });
+    if (!res.ok) throw new Error('Upstash HTTP ' + res.status);
+    const j = await res.json();
+    return j.result;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+let saveTimer = null;
+let saveIsUrgent = false;
+let lastUpstashSave = 0;
+
+async function guardarAhora() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  saveIsUrgent = false;
+  const payload = JSON.stringify(state);
+
+  if (UPSTASH_URL && UPSTASH_TOKEN) {
+    try {
+      await upstashCmd(['SET', STATE_KEY, payload]);
+      lastUpstashSave = Date.now();
+    } catch (e) {
+      console.error('Error guardando en Upstash:', e.message);
     }
+  }
+
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(STATE_FILE, payload);
   } catch (e) {
-    console.error('No se pudo cargar el estado, se inicia limpio:', e.message);
+    console.error('No se pudo guardar el estado local:', e.message);
+  }
+}
+
+function programarGuardado(urgente = false) {
+  if (urgente) {
+    if (saveTimer && !saveIsUrgent) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (saveTimer) return;
+    saveIsUrgent = true;
+    saveTimer = setTimeout(() => { guardarAhora(); }, 1500);
+    return;
+  }
+
+  if (saveTimer) return;
+  const espera = (UPSTASH_URL && UPSTASH_TOKEN)
+    ? Math.max(1500, UPSTASH_THROTTLE_MS - (Date.now() - lastUpstashSave))
+    : 3000;
+  saveIsUrgent = false;
+  saveTimer = setTimeout(() => { guardarAhora(); }, espera);
+}
+
+async function cargarEstado() {
+  if (UPSTASH_URL && UPSTASH_TOKEN) {
+    try {
+      const raw = await upstashCmd(['GET', STATE_KEY]);
+      if (raw) {
+        state = Object.assign(state, JSON.parse(raw));
+        console.log('Estado restaurado desde Upstash Redis');
+      }
+    } catch (e) {
+      console.error('No se pudo cargar desde Upstash:', e.message);
+    }
+  } else {
+    try {
+      if (fs.existsSync(STATE_FILE)) {
+        state = Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')));
+        console.log('Estado restaurado desde', STATE_FILE);
+      }
+    } catch (e) {
+      console.error('No se pudo cargar el estado local, se inicia limpio:', e.message);
+    }
   }
   try { fs.mkdirSync(APK_DIR, { recursive: true }); } catch (_) {}
   normalizarDispositivos();
@@ -158,7 +245,7 @@ async function obtenerTasaBcv() {
       const promedio = Number(j && (j.promedio || j.compras)) || 0;
       if (promedio > 0) {
         state.bcv = { rate: promedio, ts: ahora };
-        programarGuardado();
+        programarGuardado(false);
         return promedio;
       }
     }
@@ -167,20 +254,71 @@ async function obtenerTasaBcv() {
 }
 
 // ---------------------------------------------------------------------------
-// Sesiones del panel
+// Sesiones y seguridad del panel
 // ---------------------------------------------------------------------------
-const tokens = new Map(); // token -> expira
+const tokens = new Map();
+const loginIntentos = new Map();
+
+function obtenerIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function passwordValida(input) {
+  if (typeof input !== 'string') return false;
+  const hashInput = crypto.createHash('sha256').update(input).digest();
+  const hashActual = crypto.createHash('sha256').update(MANAGER_PASSWORD).digest();
+  return crypto.timingSafeEqual(hashInput, hashActual);
+}
+
+function estaBloqueadoLogin(ip) {
+  const ahora = Date.now();
+  const reg = loginIntentos.get(ip);
+  if (!reg) return false;
+  if (ahora > reg.resetAt) {
+    loginIntentos.delete(ip);
+    return false;
+  }
+  return reg.count >= LOGIN_MAX_INTENTOS;
+}
+
+function registrarFalloLogin(ip) {
+  const ahora = Date.now();
+  const reg = loginIntentos.get(ip);
+  if (!reg || ahora > reg.resetAt) {
+    loginIntentos.set(ip, { count: 1, resetAt: ahora + LOGIN_WINDOW_MS });
+  } else {
+    reg.count += 1;
+  }
+}
+
+function limpiarTokensExpirados() {
+  const ahora = Date.now();
+  for (const [tok, exp] of tokens.entries()) {
+    if (exp < ahora) tokens.delete(tok);
+  }
+  for (const [ip, reg] of loginIntentos.entries()) {
+    if (ahora > reg.resetAt) loginIntentos.delete(ip);
+  }
+}
+
 function nuevoToken() {
+  limpiarTokensExpirados();
   const tok = crypto.randomBytes(24).toString('hex');
   tokens.set(tok, Date.now() + TOKEN_TTL_MS);
   return tok;
 }
+
 function tokenValido(req) {
   const h = req.headers['authorization'] || '';
-  const m = h.match(/^Bearer (\w+)$/);
+  const m = h.match(/^Bearer ([a-f0-9]+)$/i);
   if (!m) return false;
   const exp = tokens.get(m[1]);
-  if (!exp || exp < Date.now()) { tokens.delete(m[1]); return false; }
+  if (!exp || exp < Date.now()) {
+    tokens.delete(m[1]);
+    return false;
+  }
   return true;
 }
 
@@ -220,7 +358,10 @@ function leerBinario(req, limite) {
 
 function enviarJson(res, codigo, obj) {
   const cuerpo = JSON.stringify(obj);
-  res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(codigo, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
   res.end(cuerpo);
 }
 
@@ -228,17 +369,17 @@ function agregarLog(device, lineas) {
   if (!device) return;
   const arr = Array.isArray(lineas) ? lineas : [lineas];
   for (const l of arr.slice(-50)) {
-    device.logs.push(`[${new Date().toISOString()}] ${l}`);
+    device.logs.push(`[${new Date().toISOString()}] ${String(l)}`);
   }
-  if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
-  programarGuardado();
+  if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) {
+    device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
+  }
+  programarGuardado(false);
 }
 
 // ---------------------------------------------------------------------------
 // Servidor
 // ---------------------------------------------------------------------------
-cargarEstado();
-
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const ruta = u.pathname;
@@ -250,16 +391,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && ruta === '/api/device/check') {
-      const deviceId = u.searchParams.get('deviceId') || '';
-      const appVersion = u.searchParams.get('appVersion') || '';
+      const deviceId = limpiarDeviceId(u.searchParams.get('deviceId'));
+      const appVersion = String(u.searchParams.get('appVersion') || '').slice(0, 32);
       const appVersionCode = parseInt(u.searchParams.get('appVersionCode') || '0', 10) || 0;
-      if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante' });
+      if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante o invalido' });
 
       const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { allowed: false, reason: 'Limite de dispositivos alcanzado' });
+
       dev.lastSeen = Date.now();
       if (appVersion) dev.appVersion = appVersion;
       if (appVersionCode) dev.appVersionCode = appVersionCode;
-      programarGuardado();
+      programarGuardado(false);
 
       const respuesta = { allowed: !!dev.allowed, reason: dev.reason || '' };
       if (dev.allowed && dev.pendingCommand) {
@@ -267,7 +410,12 @@ const server = http.createServer(async (req, res) => {
         dev.pendingCommand = null;
         dev.lastCommandId = cmd.commandId;
         dev.lastCommandAt = Date.now();
-        agregarEvento('comando', deviceId, { command: cmd.command, monto: cmd.monto, commandId: cmd.commandId, info: 'Entregado al dispositivo' });
+        agregarEvento('comando', deviceId, {
+          command: cmd.command,
+          monto: cmd.monto,
+          commandId: cmd.commandId,
+          info: 'Entregado al dispositivo',
+        });
         respuesta.command = cmd.command;
         respuesta.monto = cmd.monto || 0;
         respuesta.commandId = cmd.commandId;
@@ -277,34 +425,73 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && ruta === '/api/status') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
       dev.lastSeen = Date.now();
-      dev.lastStatus = { ts: Date.now(), screen: j.screen || '', monto: j.monto || 0, running: !!j.running, details: j.details || '' };
-      if (j.appVersion) dev.appVersion = j.appVersion;
-      if (j.appVersionCode) dev.appVersionCode = j.appVersionCode;
-      programarGuardado();
+      dev.lastStatus = {
+        ts: Date.now(),
+        screen: String(j.screen || ''),
+        monto: Number(j.monto) || 0,
+        running: !!j.running,
+        details: String(j.details || ''),
+      };
+      if (j.appVersion) dev.appVersion = String(j.appVersion).slice(0, 32);
+      if (j.appVersionCode) dev.appVersionCode = parseInt(j.appVersionCode, 10) || 0;
+      programarGuardado(false);
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/primer-paso') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
-      dev.lastPrimerPaso = { ts: Date.now(), monto: j.monto || 0, details: j.details || '' };
-      agregarEvento('primer-paso', j.deviceId || '?', { monto: j.monto || 0, details: j.details || '' });
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
+      dev.lastSeen = Date.now();
+      dev.lastPrimerPaso = { ts: Date.now(), monto: Number(j.monto) || 0, details: String(j.details || '') };
+      agregarEvento('primer-paso', deviceId, { monto: Number(j.monto) || 0, details: String(j.details || '') });
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/compra') {
       const j = (await leerJson(req, 64 * 1024)) || {};
-      const dev = getDevice(j.deviceId || '', true);
-      dev.lastCompra = { ts: Date.now(), status: j.status || '', monto: j.monto || 0, tasa: j.tasa || '', operacion: j.operacion || '', detalles: j.detalles || '' };
-      agregarEvento('compra', j.deviceId || '?', { status: j.status, monto: j.monto, tasa: j.tasa, operacion: j.operacion, detalles: j.detalles });
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = getDevice(deviceId, true);
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
+      dev.lastSeen = Date.now();
+      dev.lastCompra = {
+        ts: Date.now(),
+        status: String(j.status || ''),
+        monto: Number(j.monto) || 0,
+        tasa: String(j.tasa || ''),
+        operacion: String(j.operacion || ''),
+        detalles: String(j.detalles || ''),
+      };
+      agregarEvento('compra', deviceId, {
+        status: dev.lastCompra.status,
+        monto: dev.lastCompra.monto,
+        tasa: dev.lastCompra.tasa,
+        operacion: dev.lastCompra.operacion,
+        detalles: dev.lastCompra.detalles,
+      });
       return enviarJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && ruta === '/api/logs') {
       const j = (await leerJson(req, 512 * 1024)) || {};
-      const dev = state.devices[j.deviceId || ''];
+      const deviceId = limpiarDeviceId(j.deviceId);
+      if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
+
+      const dev = state.devices[deviceId];
       if (dev) agregarLog(dev, j.lines || []);
       return enviarJson(res, 200, { ok: true });
     }
@@ -326,13 +513,20 @@ const server = http.createServer(async (req, res) => {
           changelog: meta.changelog || '',
         });
       }
-      return enviarJson(res, 200, { hasUpdate: false, latestVersionCode: versionCode, latestVersionName: '', downloadUrl: '/api/update/download', changelog: '' });
+      return enviarJson(res, 200, {
+        hasUpdate: false,
+        latestVersionCode: versionCode,
+        latestVersionName: '',
+        downloadUrl: '/api/update/download',
+        changelog: '',
+      });
     }
 
     if (req.method === 'GET' && ruta === '/api/update/download') {
       const meta = leerMetaApk();
       if (!meta) return enviarJson(res, 404, { error: 'No hay APK publicada' });
       const archivo = path.join(APK_DIR, path.basename(meta.filename));
+      if (!fs.existsSync(archivo)) return enviarJson(res, 404, { error: 'Archivo APK no encontrado' });
       const stat = fs.statSync(archivo);
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
@@ -350,7 +544,6 @@ const server = http.createServer(async (req, res) => {
       try {
         html = fs.readFileSync(PANEL_FILE);
       } catch (_) {
-        // Fallback: si public/index.html no se subio, el panel igual responde.
         html = Buffer.from(
           '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -369,10 +562,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && ruta === '/panel/api/login') {
+      const ip = obtenerIp(req);
+      if (estaBloqueadoLogin(ip)) {
+        return enviarJson(res, 429, { error: 'Demasiados intentos fallidos. Intenta nuevamente en 15 minutos.' });
+      }
       const j = (await leerJson(req, 4096)) || {};
-      if (j && typeof j.password === 'string' && j.password === MANAGER_PASSWORD) {
+      if (j && passwordValida(j.password)) {
+        loginIntentos.delete(ip);
         return enviarJson(res, 200, { token: nuevoToken() });
       }
+      registrarFalloLogin(ip);
       return enviarJson(res, 401, { error: 'Contrasena incorrecta' });
     }
 
@@ -404,7 +603,7 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'POST' && ruta === '/panel/api/command') {
         const j = (await leerJson(req, 8192)) || {};
-        const dev = state.devices[j.deviceId || ''];
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
         const cmd = String(j.command || '').toUpperCase();
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
@@ -413,18 +612,29 @@ const server = http.createServer(async (req, res) => {
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
         if (monto > 500) monto = 500;
-        dev.pendingCommand = { command: cmd, monto, commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
-        agregarEvento('comando', dev.id, { command: cmd, monto, commandId: dev.pendingCommand.commandId, info: 'Encolado por el manager' });
+        dev.pendingCommand = {
+          command: cmd,
+          monto,
+          commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        };
+        agregarEvento('comando', dev.id, {
+          command: cmd,
+          monto,
+          commandId: dev.pendingCommand.commandId,
+          info: 'Encolado por el manager',
+        });
         return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll del dispositivo (~4 s)' });
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/allow') {
         const j = (await leerJson(req, 8192)) || {};
-        const dev = state.devices[j.deviceId || ''];
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         dev.allowed = !!j.allowed;
-        dev.reason = dev.allowed ? '' : (String(j.reason || 'Acceso revocado por el administrador'));
-        agregarEvento('dispositivo', dev.id, { info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason });
+        dev.reason = dev.allowed ? '' : String(j.reason || 'Acceso revocado por el administrador');
+        agregarEvento('dispositivo', dev.id, {
+          info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason,
+        });
         return enviarJson(res, 200, { ok: true });
       }
 
@@ -433,12 +643,14 @@ const server = http.createServer(async (req, res) => {
         let r = Number(j.rate);
         if (!isFinite(r) || r < 0) r = 0;
         state.manualRate = r > 0 ? r : 0;
-        agregarEvento('sistema', '', { info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)' });
+        agregarEvento('sistema', '', {
+          info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)',
+        });
         return enviarJson(res, 200, { ok: true, manualRate: state.manualRate });
       }
 
       if (req.method === 'GET' && ruta === '/panel/api/logs') {
-        const dev = state.devices[u.searchParams.get('deviceId') || ''];
+        const dev = state.devices[limpiarDeviceId(u.searchParams.get('deviceId'))];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         return enviarJson(res, 200, { logs: dev.logs.slice(-200) });
       }
@@ -455,7 +667,9 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(path.join(APK_DIR, filename), cuerpo);
         const meta = { filename, versionCode, versionName, changelog, uploadedAt: Date.now(), size: cuerpo.length };
         fs.writeFileSync(APK_META_FILE, JSON.stringify(meta, null, 2));
-        agregarEvento('sistema', '', { info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)` });
+        agregarEvento('sistema', '', {
+          info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)`,
+        });
         return enviarJson(res, 200, { ok: true, meta });
       }
 
@@ -463,8 +677,9 @@ const server = http.createServer(async (req, res) => {
         try {
           const meta = leerMetaApk();
           if (meta) {
-            fs.unlinkSync(path.join(APK_DIR, path.basename(meta.filename)));
-            fs.unlinkSync(APK_META_FILE);
+            const rutaApk = path.join(APK_DIR, path.basename(meta.filename));
+            if (fs.existsSync(rutaApk)) fs.unlinkSync(rutaApk);
+            if (fs.existsSync(APK_META_FILE)) fs.unlinkSync(APK_META_FILE);
           }
           agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
         } catch (e) { return enviarJson(res, 500, { error: e.message }); }
@@ -481,11 +696,27 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
-  console.log('Panel: http://localhost:' + PORT + '/');
-  console.log('Contrasena del manager:', MANAGER_PASSWORD === 'bdv-manager-2026' ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)' : '(personalizada)');
-});
+// Guardar cambios pendientes antes de que Render apague o reinicie la instancia
+async function apagarLimpio() {
+  if (saveTimer) await guardarAhora();
+  process.exit(0);
+}
+process.on('SIGTERM', apagarLimpio);
+process.on('SIGINT', apagarLimpio);
 
-// Mantener el proceso vivo
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
+cargarEstado().then(() => {
+  server.listen(PORT, () => {
+    console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
+    console.log('Panel: http://localhost:' + PORT + '/');
+    console.log(
+      'Persistencia:',
+      UPSTASH_URL && UPSTASH_TOKEN ? 'Upstash Redis (permanente)' : 'Local (efimera en Render Free)'
+    );
+    console.log(
+      'Contrasena del manager:',
+      MANAGER_PASSWORD === 'bdv-manager-2026'
+        ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)'
+        : '(personalizada)'
+    );
+  });
+});
