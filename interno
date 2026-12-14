@@ -1,0 +1,1014 @@
+// ============================================================================
+// BDV Auto — HOST MANAGER
+// ----------------------------------------------------------------------------
+// Este es el servidor (el "host") al que la APK BDV Auto se reporta y del que
+// recibe las ordenes del manager: START / STOP / WAKE / UPDATE, ademas de la
+// aprobacion/revocacion de dispositivos, la tasa BCV y las actualizaciones OTA.
+//
+// - Sin dependencias externas: solo Node.js >= 18.
+// - Endpoints de la app: /health, /api/device/check, /api/status,
+//   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
+//   /api/update/check, /api/update/download
+// - Panel de manager: /  (protegido por contrasena, ver MANAGER_PASSWORD)
+// - Persistencia: data/state.json (se pierde al redesplegar; ver README)
+// ============================================================================
+
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
+const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true'; // nuevos dispositivos permitidos por defecto
+const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+const DATA_DIR = path.join(__dirname, 'data');
+const APK_DIR = path.join(__dirname, 'apk');
+const STATE_FILE = path.join(DATA_DIR, 'state.json');
+const APK_META_FILE = path.join(APK_DIR, 'meta.json');
+const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
+
+const MAX_EVENTOS = 300;
+const MAX_LOGS_POR_DISPOSITIVO = 400;
+const BCV_CACHE_MS = 15 * 60 * 1000;
+const HEARTBEAT_MS = 3 * 60 * 1000; // sin reporte > 3 min => funciones desactivadas
+
+// ---------------------------------------------------------------------------
+// Estado
+// ---------------------------------------------------------------------------
+let state = {
+  devices: {},     // id -> dispositivo
+  eventos: [],    // ultimos eventos (compras, pasos, comandos)
+  manualRate: 0,  // tasa BCV manual del manager (0 = automatica)
+  bcv: { rate: 0, ts: 0 },
+};
+
+function nuevoDispositivo(id) {
+  const info = parseModelo(id);
+  return {
+    id,
+    modelo: info.modelo,
+    androidId: info.androidId,
+    allowed: AUTO_APPROVE,
+    reason: '',
+    firstSeen: Date.now(),
+    lastSeen: 0,
+    lastStatus: null,      // ultimo POST /api/status
+    lastCompra: null,     // ultimo POST /api/compra
+    lastPrimerPaso: null, // ultimo POST /api/primer-paso
+    appVersion: '',
+    appVersionCode: 0,
+    pendingCommand: null,  // {command, monto, commandId}
+    lastCommandId: '',
+    lastCommandAt: 0,
+    logs: [],
+  };
+}
+
+// El deviceId de la app es "Marca Modelo [ultimos 6 del android_id]"
+function parseModelo(id) {
+  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
+  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
+  return { modelo: String(id || '').trim(), androidId: '' };
+}
+
+function getDevice(id, crear) {
+  if (!state.devices[id] && crear) {
+    state.devices[id] = nuevoDispositivo(id);
+    agregarEvento('dispositivo', id, { info: 'Dispositivo registrado' });
+  }
+  return state.devices[id];
+}
+
+function normalizarDispositivos() {
+  for (const id of Object.keys(state.devices)) {
+    const d = state.devices[id];
+    if (d.modelo === undefined) {
+      const info = parseModelo(id);
+      d.modelo = info.modelo;
+      d.androidId = info.androidId;
+    }
+  }
+}
+
+function agregarEvento(tipo, deviceId, data) {
+  state.eventos.unshift({ ts: Date.now(), tipo, deviceId, data });
+  if (state.eventos.length > MAX_EVENTOS) state.eventos.length = MAX_EVENTOS;
+  programarGuardado();
+}
+
+// ---------------------------------------------------------------------------
+// Persistencia (JSON)
+// ---------------------------------------------------------------------------
+let saveTimer = null;
+function programarGuardado() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+    } catch (e) {
+      console.error('No se pudo guardar el estado:', e.message);
+    }
+  }, 3000);
+}
+
+function cargarEstado() {
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      state = Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')));
+      console.log('Estado restaurado desde', STATE_FILE);
+    }
+  } catch (e) {
+    console.error('No se pudo cargar el estado, se inicia limpio:', e.message);
+  }
+  try { fs.mkdirSync(APK_DIR, { recursive: true }); } catch (_) {}
+  normalizarDispositivos();
+}
+
+function leerMetaApk() {
+  try {
+    if (fs.existsSync(APK_META_FILE)) {
+      const meta = JSON.parse(fs.readFileSync(APK_META_FILE, 'utf8'));
+      const ruta = path.join(APK_DIR, path.basename(meta.filename || ''));
+      if (meta.filename && fs.existsSync(ruta)) return meta;
+    }
+  } catch (_) {}
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Tasa BCV (proxy de ve.dolarapi.com con cache; prioridad a la manual)
+// ---------------------------------------------------------------------------
+async function obtenerTasaBcv() {
+  if (state.manualRate > 0) return state.manualRate;
+  const ahora = Date.now();
+  if (state.bcv.rate > 0 && ahora - state.bcv.ts < BCV_CACHE_MS) return state.bcv.rate;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    const res = await fetch('https://ve.dolarapi.com/v1/dolares/oficial', { signal: ctl.signal });
+    clearTimeout(t);
+    if (res.ok) {
+      const j = await res.json();
+      const promedio = Number(j && (j.promedio || j.compras)) || 0;
+      if (promedio > 0) {
+        state.bcv = { rate: promedio, ts: ahora };
+        programarGuardado();
+        return promedio;
+      }
+    }
+  } catch (_) {}
+  return state.bcv.rate || 0;
+}
+
+// ---------------------------------------------------------------------------
+// Sesiones del panel
+// ---------------------------------------------------------------------------
+const tokens = new Map(); // token -> expira
+function nuevoToken() {
+  const tok = crypto.randomBytes(24).toString('hex');
+  tokens.set(tok, Date.now() + TOKEN_TTL_MS);
+  return tok;
+}
+function tokenValido(req) {
+  const h = req.headers['authorization'] || '';
+  const m = h.match(/^Bearer (\w+)$/);
+  if (!m) return false;
+  const exp = tokens.get(m[1]);
+  if (!exp || exp < Date.now()) { tokens.delete(m[1]); return false; }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Utilidades HTTP
+// ---------------------------------------------------------------------------
+function leerJson(req, limite) {
+  return new Promise((resolve) => {
+    let bufs = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limite) { req.destroy(); resolve(null); return; }
+      bufs.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(bufs).toString('utf8') || '{}')); }
+      catch (_) { resolve(null); }
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+function leerBinario(req, limite) {
+  return new Promise((resolve) => {
+    let bufs = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limite) { req.destroy(); resolve(null); return; }
+      bufs.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(bufs)));
+    req.on('error', () => resolve(null));
+  });
+}
+
+function enviarJson(res, codigo, obj) {
+  const cuerpo = JSON.stringify(obj);
+  res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(cuerpo);
+}
+
+function agregarLog(device, lineas) {
+  if (!device) return;
+  const arr = Array.isArray(lineas) ? lineas : [lineas];
+  for (const l of arr.slice(-50)) {
+    device.logs.push(`[${new Date().toISOString()}] ${l}`);
+  }
+  if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
+  programarGuardado();
+}
+
+// ---------------------------------------------------------------------------
+// Servidor
+// ---------------------------------------------------------------------------
+cargarEstado();
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const ruta = u.pathname;
+
+  try {
+    // ----------------------- Endpoints de la APP ---------------------------
+    if (req.method === 'GET' && ruta === '/health') {
+      return enviarJson(res, 200, { status: 'ok', ts: Date.now() });
+    }
+
+    if (req.method === 'GET' && ruta === '/api/device/check') {
+      const deviceId = u.searchParams.get('deviceId') || '';
+      const appVersion = u.searchParams.get('appVersion') || '';
+      const appVersionCode = parseInt(u.searchParams.get('appVersionCode') || '0', 10) || 0;
+      if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante' });
+
+      const dev = getDevice(deviceId, true);
+      dev.lastSeen = Date.now();
+      if (appVersion) dev.appVersion = appVersion;
+      if (appVersionCode) dev.appVersionCode = appVersionCode;
+      programarGuardado();
+
+      const respuesta = { allowed: !!dev.allowed, reason: dev.reason || '' };
+      if (dev.allowed && dev.pendingCommand) {
+        const cmd = dev.pendingCommand;
+        dev.pendingCommand = null;
+        dev.lastCommandId = cmd.commandId;
+        dev.lastCommandAt = Date.now();
+        agregarEvento('comando', deviceId, { command: cmd.command, monto: cmd.monto, commandId: cmd.commandId, info: 'Entregado al dispositivo' });
+        respuesta.command = cmd.command;
+        respuesta.monto = cmd.monto || 0;
+        respuesta.commandId = cmd.commandId;
+      }
+      return enviarJson(res, 200, respuesta);
+    }
+
+    if (req.method === 'POST' && ruta === '/api/status') {
+      const j = (await leerJson(req, 64 * 1024)) || {};
+      const dev = getDevice(j.deviceId || '', true);
+      dev.lastSeen = Date.now();
+      dev.lastStatus = { ts: Date.now(), screen: j.screen || '', monto: j.monto || 0, running: !!j.running, details: j.details || '' };
+      if (j.appVersion) dev.appVersion = j.appVersion;
+      if (j.appVersionCode) dev.appVersionCode = j.appVersionCode;
+      programarGuardado();
+      return enviarJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && ruta === '/api/primer-paso') {
+      const j = (await leerJson(req, 64 * 1024)) || {};
+      const dev = getDevice(j.deviceId || '', true);
+      dev.lastPrimerPaso = { ts: Date.now(), monto: j.monto || 0, details: j.details || '' };
+      agregarEvento('primer-paso', j.deviceId || '?', { monto: j.monto || 0, details: j.details || '' });
+      return enviarJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && ruta === '/api/compra') {
+      const j = (await leerJson(req, 64 * 1024)) || {};
+      const dev = getDevice(j.deviceId || '', true);
+      dev.lastCompra = { ts: Date.now(), status: j.status || '', monto: j.monto || 0, tasa: j.tasa || '', operacion: j.operacion || '', detalles: j.detalles || '' };
+      agregarEvento('compra', j.deviceId || '?', { status: j.status, monto: j.monto, tasa: j.tasa, operacion: j.operacion, detalles: j.detalles });
+      return enviarJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && ruta === '/api/logs') {
+      const j = (await leerJson(req, 512 * 1024)) || {};
+      const dev = state.devices[j.deviceId || ''];
+      if (dev) agregarLog(dev, j.lines || []);
+      return enviarJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && ruta === '/api/bcv') {
+      const tasa = await obtenerTasaBcv();
+      return enviarJson(res, 200, { tasa });
+    }
+
+    if (req.method === 'GET' && ruta === '/api/update/check') {
+      const meta = leerMetaApk();
+      const versionCode = parseInt(u.searchParams.get('versionCode') || '0', 10) || 0;
+      if (meta && meta.versionCode > versionCode) {
+        return enviarJson(res, 200, {
+          hasUpdate: true,
+          latestVersionCode: meta.versionCode,
+          latestVersionName: meta.versionName || '',
+          downloadUrl: '/api/update/download',
+          changelog: meta.changelog || '',
+        });
+      }
+      return enviarJson(res, 200, { hasUpdate: false, latestVersionCode: versionCode, latestVersionName: '', downloadUrl: '/api/update/download', changelog: '' });
+    }
+
+    if (req.method === 'GET' && ruta === '/api/update/download') {
+      const meta = leerMetaApk();
+      if (!meta) return enviarJson(res, 404, { error: 'No hay APK publicada' });
+      const archivo = path.join(APK_DIR, path.basename(meta.filename));
+      const stat = fs.statSync(archivo);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Length': stat.size,
+        'Content-Disposition': `attachment; filename="${path.basename(archivo)}"`,
+      });
+      fs.createReadStream(archivo).pipe(res);
+      return;
+    }
+
+    // ----------------------- Panel del MANAGER ----------------------------
+    if (req.method === 'GET' && (ruta === '/' || ruta === '/index.html')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(PANEL_FILE));
+    }
+
+    if (req.method === 'POST' && ruta === '/panel/api/login') {
+      const j = (await leerJson(req, 4096)) || {};
+      if (j && typeof j.password === 'string' && j.password === MANAGER_PASSWORD) {
+        return enviarJson(res, 200, { token: nuevoToken() });
+      }
+      return enviarJson(res, 401, { error: 'Contrasena incorrecta' });
+    }
+
+    if (ruta.startsWith('/panel/')) {
+      if (!tokenValido(req)) return enviarJson(res, 401, { error: 'No autorizado' });
+
+      if (req.method === 'GET' && ruta === '/panel/api/state') {
+        const tasa = await obtenerTasaBcv();
+        const ahora = Date.now();
+        const dispositivos = {};
+        for (const id of Object.keys(state.devices)) {
+          const d = state.devices[id];
+          dispositivos[id] = Object.assign({}, d, {
+            reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
+            sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
+          });
+        }
+        return enviarJson(res, 200, {
+          devices: dispositivos,
+          heartbeatMs: HEARTBEAT_MS,
+          eventos: state.eventos.slice(0, 120),
+          manualRate: state.manualRate,
+          bcv: tasa,
+          bcvAutoTs: state.bcv.ts,
+          apk: leerMetaApk(),
+          autoApprove: AUTO_APPROVE,
+        });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/command') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[j.deviceId || ''];
+        const cmd = String(j.command || '').toUpperCase();
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        }
+        let monto = Number(j.monto) || 0;
+        if (monto < 0) monto = 0;
+        if (monto > 500) monto = 500;
+        dev.pendingCommand = { command: cmd, monto, commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) };
+        agregarEvento('comando', dev.id, { command: cmd, monto, commandId: dev.pendingCommand.commandId, info: 'Encolado por el manager' });
+        return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll del dispositivo (~4 s)' });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/allow') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[j.deviceId || ''];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        dev.allowed = !!j.allowed;
+        dev.reason = dev.allowed ? '' : (String(j.reason || 'Acceso revocado por el administrador'));
+        agregarEvento('dispositivo', dev.id, { info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason });
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/rate') {
+        const j = (await leerJson(req, 4096)) || {};
+        let r = Number(j.rate);
+        if (!isFinite(r) || r < 0) r = 0;
+        state.manualRate = r > 0 ? r : 0;
+        agregarEvento('sistema', '', { info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)' });
+        return enviarJson(res, 200, { ok: true, manualRate: state.manualRate });
+      }
+
+      if (req.method === 'GET' && ruta === '/panel/api/logs') {
+        const dev = state.devices[u.searchParams.get('deviceId') || ''];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        return enviarJson(res, 200, { logs: dev.logs.slice(-200) });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/apk') {
+        const filename = String(req.headers['x-filename'] || 'BDV_AUTO.apk').replace(/[^\w.\-]/g, '_');
+        const versionCode = parseInt(req.headers['x-version-code'] || '0', 10) || 0;
+        const versionName = String(req.headers['x-version-name'] || '');
+        const changelog = String(req.headers['x-changelog'] || '');
+        if (!versionCode) return enviarJson(res, 400, { error: 'Falta X-Version-Code' });
+        const cuerpo = await leerBinario(req, 100 * 1024 * 1024);
+        if (!cuerpo || cuerpo.length < 1000) return enviarJson(res, 400, { error: 'APK vacia o muy pequena' });
+        fs.mkdirSync(APK_DIR, { recursive: true });
+        fs.writeFileSync(path.join(APK_DIR, filename), cuerpo);
+        const meta = { filename, versionCode, versionName, changelog, uploadedAt: Date.now(), size: cuerpo.length };
+        fs.writeFileSync(APK_META_FILE, JSON.stringify(meta, null, 2));
+        agregarEvento('sistema', '', { info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)` });
+        return enviarJson(res, 200, { ok: true, meta });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/apk/borrar') {
+        try {
+          const meta = leerMetaApk();
+          if (meta) {
+            fs.unlinkSync(path.join(APK_DIR, path.basename(meta.filename)));
+            fs.unlinkSync(APK_META_FILE);
+          }
+          agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
+        } catch (e) { return enviarJson(res, 500, { error: e.message }); }
+        return enviarJson(res, 200, { ok: true });
+      }<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BDV Auto — Panel del Manager</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #121b2e; --panel2: #18233a; --line: #22304d;
+    --txt: #e8eefc; --mut: #93a4c7; --acc: #3b82f6; --ok: #22c55e; --bad: #ef4444;
+    --warn: #f59e0b; --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body { background: var(--bg); color: var(--txt); min-height: 100vh; }
+  .top { display: flex; align-items: center; gap: 14px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .logo { font-size: 20px; font-weight: 700; }
+  .logo span { color: var(--acc); }
+  .pill { background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 12px; color: var(--mut); }
+  .pill b { color: var(--txt); }
+  .spacer { flex: 1; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; transition: filter .15s; }
+  button:hover { filter: brightness(1.15); }
+  .btn-out { background: transparent; border: 1px solid var(--line); color: var(--mut); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .card h2 { font-size: 15px; margin-bottom: 12px; color: var(--mut); text-transform: uppercase; letter-spacing: .08em; }
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; }
+  @media (max-width: 980px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--mut); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  .dev-id { font-weight: 700; }
+  .sub { color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .badge { display: inline-block; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 700; }
+  .b-ok { background: rgba(34,197,94,.15); color: var(--ok); }
+  .b-bad { background: rgba(239,68,68,.15); color: var(--bad); }
+  .b-warn { background: rgba(245,158,11,.15); color: var(--warn); }
+  .b-acc { background: rgba(59,130,246,.15); color: var(--acc); }
+  .btn-start { background: var(--ok); color: #05230f; }
+  .btn-stop { background: var(--bad); color: #2b0606; }
+  .btn-wake { background: var(--acc); color: #04173a; }
+  .btn-upd { background: var(--gold); color: #332302; }
+  .btn-ghost { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  input[type=text], input[type=number], input[type=password], input[type=file] {
+    background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
+    border-radius: 8px; padding: 9px 12px; font-size: 13px; outline: none;
+  }
+  input:focus { border-color: var(--acc); }
+  .ev { display: flex; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .ev:last-child { border-bottom: none; }
+  .ev time { color: var(--mut); white-space: nowrap; font-size: 11px; }
+  .ev .t { min-width: 74px; font-weight: 700; }
+  .t-compra { color: var(--ok); } .t-comando { color: var(--acc); } .t-dispositivo { color: var(--gold); }
+  .t-primer-paso { color: #a78bfa; } .t-sistema { color: var(--mut); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; }
+  .kv .k { color: var(--mut); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .logs { background: #060a13; border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+         font-family: Consolas, monospace; font-size: 11.5px; max-height: 320px; overflow: auto; white-space: pre-wrap; color: #9fb6d9; }
+  #login { max-width: 380px; margin: 12vh auto; }
+  #login .card { display: grid; gap: 12px; }
+  #login h1 { font-size: 20px; }
+  .err { color: var(--bad); font-size: 12.5px; min-height: 16px; }
+  .hidden { display: none !important; }
+  .monto-box { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .monto-box input { width: 110px; }
+  .note { font-size: 11.5px; color: var(--mut); margin-top: 8px; line-height: 1.5; }
+  .sel { background: var(--panel2); border: 1px solid var(--line); color: var(--txt); border-radius: 8px; padding: 8px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+
+<!-- ==================== LOGIN ==================== -->
+<div id="login">
+  <div class="card">
+    <h1>🔐 BDV Auto — <span style="color:var(--acc)">Panel del Manager</span></h1>
+    <input type="password" id="pass" placeholder="Contraseña del manager" autocomplete="current-password">
+    <button class="btn-wake" style="padding:11px" onclick="login()">Entrar</button>
+    <div class="err" id="login-err"></div>
+  </div>
+</div>
+
+<!-- ==================== PANEL ==================== -->
+<div id="panel" class="hidden">
+  <div class="top">
+    <div class="logo">BDV <span>Auto</span> · Manager</div>
+    <div class="pill">Tasa BCV: <b id="bcv">—</b> <span id="bcv-src" style="font-size:10px"></span></div>
+    <div class="pill">Dispositivos: <b id="n-dev">0</b></div>
+    <div class="pill">APK OTA: <b id="apk-pill">ninguna</b></div>
+    <div class="spacer"></div>
+    <button class="btn-out" onclick="logout()">Salir</button>
+  </div>
+
+  <div class="wrap">
+    <div class="grid2">
+      <!-- ================= DISPOSITIVOS ================= -->
+      <div class="card">
+        <h2>📱 Dispositivos</h2>
+        <table>
+          <thead><tr>
+            <th>Modelo del celular</th><th>Estado</th><th>Pantalla / carrera</th><th>Acciones del manager</th>
+          </tr></thead>
+          <tbody id="devices"><tr><td colspan="4" style="color:var(--mut)">Cargando…</td></tr></tbody>
+        </table>
+        <div class="note">Las órdenes se entregan al dispositivo en su siguiente verificación (la app consulta cada ~4 s).<br>
+        <b>Regla de reporte:</b> la app debe reportar al host al menos cada <b>3 minutos</b>; si no lo hace, sus funciones se desactivan solas (y se reactivan al volver a reportar).<br>
+        <b>START</b> = iniciar carrera (monto en USD; 0 o vacío = automático desde el saldo). <b>STOP</b> = detener. <b>WAKE</b> = despertar pantalla. <b>UPDATE</b> = buscar actualización OTA.</div>
+      </div>
+
+      <div>
+        <!-- ================= TASA BCV ================= -->
+        <div class="card" style="margin-bottom:18px">
+          <h2>💱 Tasa BCV</h2>
+          <div class="kv" style="margin-bottom:10px">
+            <div class="k">Automática</div><div id="bcv-auto">—</div>
+          </div>
+          <div class="row">
+            <input type="number" id="rate" step="0.01" placeholder="Manual (Bs/USD)">
+            <button class="btn-wake" onclick="setRate()">Fijar manual</button>
+            <button class="btn-ghost" onclick="setRate(0)">Usar automática</button>
+          </div>
+          <div class="note">La tasa manual tiene prioridad; la automática se consulta a ve.dolarapi.com cada 15 min. La app usa esta tasa para calcular el monto en modo Auto.</div>
+        </div>
+
+        <!-- ================= OTA ================= -->
+        <div class="card">
+          <h2>⬆️ Actualización OTA de la app</h2>
+          <div class="kv" style="margin-bottom:10px" id="apk-meta"></div>
+          <div class="row">
+            <input type="number" id="apk-vc" placeholder="versionCode (ej: 9)" style="width:150px">
+            <input type="text" id="apk-vn" placeholder="versionName (ej: 2.1)" style="width:130px">
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input type="text" id="apk-cl" placeholder="Changelog (opcional)">
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input type="file" id="apk-file" accept=".apk">
+            <button class="btn-upd" onclick="uploadApk()">Publicar APK</button>
+            <button class="btn-ghost" onclick="delApk()">Quitar</button>
+          </div>
+          <div class="note">Debe firmarse con la MISMA clave (firma\BDVAuto.keystore) para que los teléfonos actualicen sin desinstalar. El comando <b>UPDATE</b> o la apertura de la app buscará esta actualización.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= EVENTOS ================= -->
+    <div class="card">
+      <h2>🧾 Eventos recientes</h2>
+      <div id="eventos"><div class="ev"><time>—</time>Cargando…</div></div>
+    </div>
+
+    <!-- ================= LOGS ================= -->
+    <div class="card">
+      <h2>📜 Logs del dispositivo</h2>
+      <div class="row" style="margin-bottom:10px">
+        <select id="log-dev" class="sel" onchange="cargarLogs()"><option value="">— elige dispositivo —</option></select>
+        <button class="btn-ghost" onclick="cargarLogs()">Refrescar</button>
+      </div>
+      <div class="logs" id="logs">Sin logs todavía. La app envía sus logs automáticamente durante las carreras.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = '';
+let token = localStorage.getItem('bdv_token') || '';
+let ultimoEstado = null;
+let logDevActual = '';
+
+function h(extra) { return Object.assign({ 'Authorization': 'Bearer ' + token }, extra || {}); }
+
+async function login() {
+  const pass = document.getElementById('pass').value;
+  const r = await fetch(API + '/panel/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pass }) });
+  if (r.ok) {
+    const j = await r.json();
+    token = j.token; localStorage.setItem('bdv_token', token);
+    iniciar();
+  } else document.getElementById('login-err').textContent = 'Contraseña incorrecta';
+}
+document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+
+function logout() { localStorage.removeItem('bdv_token'); location.reload(); }
+
+function iniciar() {
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('panel').classList.remove('hidden');
+  refrescar(); setInterval(refrescar, 2500);
+}
+
+async function refrescar() {
+  if (!token) return;
+  try {
+    const r = await fetch(API + '/panel/api/state', { headers: h() });
+    if (r.status === 401) { logout(); return; }
+    if (!r.ok) return;
+    const s = await r.json();
+    ultimoEstado = s;
+    pintar(s);
+  } catch (_) {}
+}
+
+function hace(ms) {
+  if (!ms) return 'nunca';
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 60) return 'hace ' + s + ' s';
+  if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
+  return 'hace ' + Math.floor(s / 3600) + ' h';
+}
+
+function pintar(s) {
+  document.getElementById('bcv').textContent = s.bcv > 0 ? s.bcv.toFixed(4) : '—';
+  document.getElementById('bcv-src').textContent = s.manualRate > 0 ? '(manual)' : '(auto)';
+  document.getElementById('bcv-auto').textContent = (s.bcv > 0 && s.manualRate === 0) ? s.bcv.toFixed(4) : (s.manualRate > 0 ? s.bcv.toFixed(4) + ' (manual)' : 'sin datos');
+  document.getElementById('n-dev').textContent = Object.keys(s.devices).length;
+  document.getElementById('apk-pill').textContent = s.apk ? 'v' + (s.apk.versionName || s.apk.versionCode) : 'ninguna';
+  document.getElementById('rate').value = s.manualRate > 0 ? s.manualRate : '';
+  document.getElementById('apk-meta').innerHTML = s.apk
+    ? `<div class="k">Publicada</div><div>v${s.apk.versionName || s.apk.versionCode} · ${(s.apk.size / 1024).toFixed(0)} KB · ${hace(s.apk.uploadedAt)}</div>`
+    : '<div class="k">Publicada</div><div>ninguna</div>';
+
+  // dispositivos
+  const tb = document.getElementById('devices');
+  const devs = Object.values(s.devices).sort((a, b) => b.lastSeen - a.lastSeen);
+  if (!devs.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--mut)">Aún no hay dispositivos. Instala la APK apuntando a este host y ábrela: aparecerá aquí sola.</td></tr>'; }
+  else tb.innerHTML = devs.map(d => {
+    const st = d.lastStatus || {};
+    const running = st.running;
+    const reportando = !!d.reportando;
+    const modelo = d.modelo || d.id;
+    return `<tr>
+      <td><div class="dev-id">${esc(modelo)}</div>
+          <div class="sub">ID: ${esc(d.androidId || d.id)}</div>
+          <div class="sub">app v${esc(d.appVersion || '?')} (${d.appVersionCode || '?'}) · último reporte ${hace(d.lastSeen)}</div>
+          ${d.pendingCommand ? '<div class="sub" style="color:var(--warn)">⏳ orden pendiente: ' + esc(d.pendingCommand.command) + '</div>' : ''}
+          ${d.lastCommandAt ? '<div class="sub">última orden ' + hace(d.lastCommandAt) + '</div>' : ''}
+      </td>
+      <td>
+        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+        <span class="badge ${reportando ? 'b-acc' : 'b-bad'}" style="margin-left:4px">${reportando ? '🟢 reportando' : '🔴 sin reporte ≥3 min'}</span>
+        ${reportando ? '' : '<div class="sub" style="color:var(--bad)">funciones desactivadas por falta de reporte</div>'}
+        ${d.reason ? `<div class="sub" style="color:var(--bad)">${esc(d.reason)}</div>` : ''}
+        <div style="margin-top:6px"><button class="btn-ghost" style="padding:4px 10px;font-size:11px" onclick="toggleAllow('${esc(d.id)}', ${!d.allowed})">${d.allowed ? 'Revocar' : 'Permitir'}</button></div>
+      </td>
+      <td>
+        <span class="badge ${running ? 'b-warn' : 'b-ok'}">${running ? '🟢 EN CARRERA' : '⚪ inactiva'}</span>
+        <div class="sub">pantalla: ${esc(st.screen || '—')}</div>
+        <div class="sub">monto: ${st.monto ? st.monto + ' USD' : '—'}</div>
+        ${st.details ? `<div class="sub">${esc(st.details)}</div>` : ''}
+      </td>
+      <td>
+        <div class="actions">
+          <button class="btn-start" onclick="startDev('${esc(d.id)}')">▶ START</button>
+          <button class="btn-stop" onclick="comando('${esc(d.id)}', 'STOP')">⏹ STOP</button>
+          <button class="btn-wake" onclick="comando('${esc(d.id)}', 'WAKE')">💡 WAKE</button>
+          <button class="btn-upd" onclick="comando('${esc(d.id)}', 'UPDATE')">⬆ UPDATE</button>
+        </div>
+        <div class="monto-box">
+          <input type="number" id="monto-${btoa(unescape(encodeURIComponent(d.id))).replace(/=/g, '')}" step="1" min="0" max="500" placeholder="USD (0=auto)">
+          <span class="sub">máx 500 · 0/vacío = cálculo automático</span>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+
+  // selector de logs
+  const sel = document.getElementById('log-dev');
+  const ids = devs.map(d => d.id);
+  if (sel.dataset.filled !== JSON.stringify(ids)) {
+    sel.dataset.filled = JSON.stringify(ids);
+    sel.innerHTML = '<option value="">— elige dispositivo —</option>' + ids.map(i => `<option value="${esc(i)}">${esc(i)}</option>`).join('');
+    if (logDevActual && ids.includes(logDevActual)) sel.value = logDevActual;
+  }
+  if (logDevActual && sel.value && sel.value !== logDevActual) logDevActual = sel.value;
+
+  // eventos
+  const mapTipo = { compra: 'COMPRA', comando: 'ORDEN', dispositivo: 'EQUIPO', 'primer-paso': 'PASO 1', sistema: 'SISTEMA' };
+  document.getElementById('eventos').innerHTML = s.eventos.length
+    ? s.eventos.map(e => `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="t t-${e.tipo}">${mapTipo[e.tipo] || e.tipo}</span><div>${esc(descEvento(e))}</div></div>`).join('')
+    : '<div class="ev"><time>—</time>Sin eventos todavía.</div>';
+}
+
+function descEvento(e) {
+  if (e.tipo === 'compra') return `${e.deviceId}: ${e.data.status || ''} ${e.data.monto ? e.data.monto + ' USD' : ''} ${e.data.tasa ? '@ ' + e.data.tasa : ''} ${e.data.operacion || ''} ${e.data.detalles || ''}`.trim();
+  if (e.tipo === 'comando') return `${e.deviceId}: ${e.data.command} ${e.data.monto ? e.data.monto + ' USD' : ''} — ${e.data.info}`;
+  return `${e.deviceId || 'servidor'}: ${e.data.info || JSON.stringify(e.data)}`;
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function montoInput(id) {
+  const el = document.getElementById('monto-' + btoa(unescape(encodeURIComponent(id))).replace(/=/g, ''));
+  const v = parseFloat(el ? el.value : '');
+  return isFinite(v) && v > 0 ? Math.min(v, 500) : 0;
+}
+async function startDev(id) { return comando(id, 'START', montoInput(id)); }
+
+async function comando(id, cmd, monto) {
+  const r = await fetch(API + '/panel/api/command', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, command: cmd, monto: monto || 0 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) alert(j.error || 'Error');
+  refrescar();
+}
+
+async function toggleAllow(id, allowed) {
+  const reason = allowed ? '' : (prompt('Motivo del bloqueo (se muestra en la app):', 'Acceso revocado por el administrador') || 'Acceso revocado por el administrador');
+  const r = await fetch(API + '/panel/api/allow', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ deviceId: id, allowed, reason }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) alert(j.error || 'Error');
+  refrescar();
+}
+
+async function setRate(v) {
+  const rate = v === 0 ? 0 : parseFloat(document.getElementById('rate').value);
+  await fetch(API + '/panel/api/rate', { method: 'POST', headers: h({ 'Content-Type': 'application/json' }), body: JSON.stringify({ rate: rate || 0 }) });
+  refrescar();
+}
+
+async function uploadApk() {
+  const f = document.getElementById('apk-file').files[0];
+  const vc = parseInt(document.getElementById('apk-vc').value, 10);
+  if (!f) return alert('Elige el archivo .apk');
+  if (!vc) return alert('Indica el versionCode de la APK (debe ser mayor que el instalado)');
+  const buf = await f.arrayBuffer();
+  const r = await fetch(API + '/panel/api/apk', {
+    method: 'POST', headers: h({ 'X-Filename': f.name, 'X-Version-Code': vc, 'X-Version-Name': document.getElementById('apk-vn').value, 'X-Changelog': document.getElementById('apk-cl').value }), body: buf
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) alert(j.error || 'Error al subir');
+  refrescar();
+}
+
+async function delApk() {
+  if (!confirm('¿Quitar la APK publicada? Los dispositivos no verán actualizaciones.')) return;
+  await fetch(API + '/panel/api/apk/borrar', { method: 'POST', headers: h() });
+  refrescar();
+}
+
+async function cargarLogs() {
+  const id = document.getElementById('log-dev').value;
+  logDevActual = id;
+  const el = document.getElementById('logs');
+  if (!id) { el.textContent = 'Sin logs todavía. La app envía sus logs automáticamente durante las carreras.'; return; }
+  const r = await fetch(API + '/panel/api/logs?deviceId=' + encodeURIComponent(id), { headers: h() });
+  const j = await r.json().catch(() => ({ logs: [] }));
+  el.textContent = (j.logs || []).join('\n') || 'Sin logs para este dispositivo.';
+}
+
+// Auto-login si hay token guardado
+if (token) {
+  fetch(API + '/panel/api/state', { headers: h() }).then(r => { if (r.ok) iniciar(); else logout(); }).catch(() => {});
+}
+</script>
+</body>
+</html>
+
+
+      return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
+    }
+
+    return enviarJson(res, 404, { error: 'No encontrado' });
+  } catch (e) {
+    console.error('Error en', req.method, ruta, e);
+    return enviarJson(res, 500, { error: 'Error interno' });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
+  console.log('Panel: http://localhost:' + PORT + '/');
+  console.log('Contrasena del manager:', MANAGER_PASSWORD === 'bdv-manager-2026' ? '(por defecto bdv-manager-2026, define MANAGER_PASSWORD para cambiarla)' : '(personalizada)');
+});
+
+// Mantener el proceso vivo
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
+{
+  "name": "bdv-auto-manager",
+  "version": "1.0.0",
+  "description": "Host manager para la APK BDV Auto: control remoto de dispositivos, comandos START/STOP/WAKE/UPDATE, tasa BCV y actualizaciones OTA",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
+# Despliegue en Render (https://render.com) — plano 1-clic
+# Sube esta carpeta a un repositorio de GitHub y en Render:
+# New + > Blueprint > selecciona el repo. Luego define MANAGER_PASSWORD.
+services:
+  - type: web
+    name: bdv-auto-manager
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: echo "Sin dependencias que instalar"
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: MANAGER_PASSWORD
+        sync: false          # Render te pedira el valor al desplegar
+      - key: AUTO_APPROVE
+        value: "true"        # nuevos dispositivos quedan PERMITIDOS al registrarse
+# 🛰️ BDV Auto — Guía del HOST MANAGER
+
+Este servidor es **el host al que se conecta la APK BDV Auto** y desde donde tú,
+como **manager**, realizas todas las acciones de control:
+
+| Acción de manager | Cómo se hace |
+|---|---|
+| Ver / aprobar / revocar dispositivos | Panel web, tabla "Dispositivos" |
+| Ver el **modelo del celular** conectado | Columna "Modelo del celular" (extraído del deviceId de la app) |
+| Monitoreo por **reporte (3 min)** | Badge 🟢 *reportando* / 🔴 *sin reporte ≥3 min — funciones desactivadas* |
+| Iniciar una carrera (**START**) con monto en USD | Botón ▶ START (0 o vacío = monto automático) |
+| Detener la carrera (**STOP**) | Botón ⏹ STOP |
+| Despertar el teléfono (**WAKE**) | Botón 💡 WAKE |
+| Forzar búsqueda de actualización (**UPDATE**) | Botón ⬆ UPDATE |
+| Fijar la tasa BCV (manual o automática) | Tarjeta "Tasa BCV" |
+| Publicar actualizaciones OTA de la APK | Tarjeta "Actualización OTA" |
+| Ver compras realizadas, pasos y logs | Tarjetas "Eventos" y "Logs" |
+
+La app consulta este host **cada ~4 segundos** mientras está abierta o con el
+servicio de accesibilidad activo, y también envía aquí sus estados, compras y logs.
+
+### ⏱️ Regla de reporte (heartbeat)
+
+La APK incluye un **vigilante interno**: si no logra reportar al host durante
+**3 minutos**, sus funciones se desactivan solas (detiene la carrera y muestra
+"Licencia inactiva"). Al volver a reportar, se reactivan. El panel refleja
+este estado con el badge de cada dispositivo (umbral: `HEARTBEAT_MS = 180000`
+en `server.js`). No requiere configuración del servidor.
+
+### 📱 Modelo del celular
+
+El `deviceId` que envía la app tiene el formato
+`Marca Modelo [últimos 6 caracteres del android_id]`. El servidor lo separa en
+**modelo** e **ID** y el panel los muestra en columnas propias (también para
+dispositivos guardados antes de esta mejora).
+
+---
+
+## 1. Requisitos
+
+- Cuenta gratuita en [GitHub](https://github.com) (para guardar el código).
+- Cuenta gratuita en [Render](https://render.com) (para alojar el servidor).
+  El host original (`bdv-auto.onrender.com`) estaba en Render; este proyecto
+  replica ese esquema y funciona igual en el plan **Free**.
+
+## 2. Subir el proyecto a GitHub
+
+1. Entra a [github.com/new](https://github.com/new) y crea un repositorio
+   **privado**, por ejemplo `bdv-auto-manager` (sin README, sin licencia).
+2. Sube **el contenido de esta carpeta** (`server.js`, `public/`,
+   `package.json`, `render.yaml`, `README.md`). Desde PowerShell:
+
+```powershell
+cd "C:\Users\gonza\Downloads\edicion final\BDV_AUTO\host-manager"
+git init
+git add .
+git commit -m "Host manager BDV Auto"
+git branch -M main
+git remote add origin https://github.com/TU-USUARIO/bdv-auto-manager.git
+git push -u origin main
+```
+
+> Si no tienes `git`, también puedes arrastrar los archivos en la web de GitHub
+> ("Add file → Upload files").
+
+## 3. Desplegar en Render
+
+1. Entra a [dashboard.render.com](https://dashboard.render.com) → **New +** →
+   **Blueprint** → selecciona tu repositorio `bdv-auto-manager`.
+2. Render detectará el archivo `render.yaml` y creará el servicio
+   `bdv-auto-manager` (plan **Free**).
+3. Te pedirá el valor de la variable **`MANAGER_PASSWORD`**: es la contraseña
+   del panel de manager. **Pon una contraseña fuerte y anótala.**
+4. Pulsa **Apply** y espera 1–2 minutos.
+5. Cuando el estado pase a **Live**, tendrás tu URL, algo como:
+   ```
+   https://bdv-auto-manager.onrender.com
+   ```
+6. Ábrela: verás la pantalla de login. Entra con tu `MANAGER_PASSWORD`.
+
+> ⚠️ Anota bien la URL: es la que se graba dentro de la APK (paso 5 de la guía
+> principal, `LEEME.md`).
+
+## 4. Variables de configuración (opcional)
+
+| Variable | Valor por defecto | Descripción |
+|---|---|---|
+| `MANAGER_PASSWORD` | `bdv-manager-2026` | Contraseña del panel. **Cámbiala.** |
+| `AUTO_APPROVE` | `true` | `true` = los teléfonos nuevos quedan PERMITIDOS apenas se conectan. `false` = quedan bloqueados hasta que los apruebes en el panel. |
+
+## 5. Cómo funciona el diálogo con la app
+
+La APK hace exactamente estas llamadas (ya implementadas en `server.js`):
+
+| Método y ruta | Uso |
+|---|---|
+| `GET /health` | Comprobación de vida (Render + alarma de pre-calentamiento de la app) |
+| `GET /api/device/check?deviceId=…` | **Polling cada ~4 s**: el host responde si el dispositivo está permitido y le entrega la orden pendiente (`START`/`STOP`/`WAKE`/`UPDATE` con `monto` y `commandId`) |
+| `POST /api/status` | La app informa pantalla actual, si está en carrera, monto y detalles |
+| `POST /api/primer-paso` | Aviso del paso 1 de la carrera |
+| `POST /api/compra` | Resultado de la compra (status, monto, tasa, operación, detalles) |
+| `POST /api/logs` | Líneas de log del bot |
+| `GET /api/bcv` | Tasa BCV (manual del manager o automática vía dolarapi) |
+| `GET /api/update/check` y `/api/update/download` | Actualización OTA de la propia APK |
+
+El `deviceId` es `Marca Modelo [últimos 6 dígitos del android_id]` — así
+identificarás cada teléfono en el panel.
+
+## 6. Limitaciones del plan gratuito de Render
+
+- **El servidor se duerme** tras ~15 min sin tráfico. Como la app hace polling
+  cada 4 s, mientras el teléfono tenga la app abierta (o el servicio de
+  accesibilidad activo) el host se mantiene despierto. Además la propia APK
+  programa una alarma de *pre-warm* 5 minutos antes de la carrera diaria.
+- El plan Free da 750 h/mes de instancia: un solo servicio 24/7 consume ~730 h.
+  Si tienes varios servicios en Render, vigila el consumo.
+- **La persistencia es en disco efímero**: `data/state.json` (dispositivos,
+  eventos, tasa manual) sobrevive a reinicios del proceso, pero **se pierde al
+  redesplegar**. Los APK publicados por OTA también. Si necesitas persistencia
+  real, sube el estado de nuevo tras cada deploy o usa un disco de Render (de pago).
+- Tras un despertar en frío, la primera petición puede tardar ~30–50 s; la app
+  reintenta sola cada 4 s, no hay que hacer nada.
+
+## 7. Seguridad
+
+- El panel está protegido por contraseña (`MANAGER_PASSWORD`) y usa tokens de
+  sesión de 12 h.
+- Los endpoints `/api/...` que consume la app no exigen contraseña (igual que
+  el host original). Cualquiera que conozca la URL podría simular un
+  dispositivo; revoca en el panel los `deviceId` que no reconozcas.
+- Usa HTTPS (Render lo da automáticamente). No cambies la APK a `http://`
+  simple salvo para pruebas locales.
+
+## 8. Probar localmente (opcional)
+
+```powershell
+cd host-manager
+node server.js
+# Panel: http://localhost:3000  (contraseña por defecto bdv-manager-2026)
+```
+
+Puedes simular un dispositivo con el navegador o curl:
+
+```
+http://localhost:3000/api/device/check?deviceId=Prueba%20PC%20[123456]
+```
+
+---
+
+Después de desplegar, vuelve al `LEEME.md` principal y ejecuta el paso final
+para grabar tu URL dentro de la APK:
+
+```powershell
+..\rebuild-apk.ps1 -HostUrl https://TU-SERVICIO.onrender.com
+```
+
