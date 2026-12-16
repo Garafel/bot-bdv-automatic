@@ -26,6 +26,15 @@
     --radius: 12px;
   }
 
+  .fc-blue   { --fc: #3b82f6; --fc-bg: rgba(59, 130, 246, .16); --fc-txt: #93c5fd; }
+  .fc-green  { --fc: #22c55e; --fc-bg: rgba(34, 197, 94, .16);  --fc-txt: #86efac; }
+  .fc-amber  { --fc: #f59e0b; --fc-bg: rgba(245, 158, 11, .16); --fc-txt: #fcd34d; }
+  .fc-red    { --fc: #ef4444; --fc-bg: rgba(239, 68, 68, .16);  --fc-txt: #fca5a5; }
+  .fc-purple { --fc: #a855f7; --fc-bg: rgba(168, 85, 247, .16); --fc-txt: #d8b4fe; }
+  .fc-cyan   { --fc: #06b6d4; --fc-bg: rgba(6, 182, 212, .16);  --fc-txt: #67e8f9; }
+  .fc-pink   { --fc: #ec4899; --fc-bg: rgba(236, 72, 153, .16); --fc-txt: #f9a8d4; }
+  .fc-slate  { --fc: #94a3b8; --fc-bg: rgba(148, 163, 184, .16);--fc-txt: #cbd5e1; }
+
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
   html, body { background: var(--bg); color: var(--txt); min-height: 100vh; overflow-x: hidden; }
   .hidden { display: none !important; }
@@ -135,12 +144,66 @@
   .kpi-val { font-size: 22px; font-weight: 800; letter-spacing: -.02em; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
   .kpi-sub { font-size: 11.5px; color: var(--mut); }
 
+  /* ---------- Barra de carpetas ---------- */
+  .folder-bar {
+    background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius);
+    padding: 11px 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .folder-bar-label {
+    font-size: 12px; font-weight: 700; color: var(--mut); margin-right: 4px;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .folder-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg-elev); border: 1px solid var(--line); color: var(--mut);
+    border-radius: 999px; padding: 5px 11px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+  }
+  .folder-pill:hover { border-color: var(--acc); color: var(--txt); }
+  .folder-pill.active {
+    background: var(--fc-bg, var(--acc-soft));
+    border-color: var(--fc, var(--acc));
+    color: var(--fc-txt, #93c5fd);
+  }
+  .f-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--fc, var(--mut)); flex-shrink: 0;
+  }
+  .f-cnt {
+    font-size: 11px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(15, 23, 42, .65); color: var(--txt);
+  }
+  .f-edit-btn {
+    background: transparent; color: var(--mut); padding: 2px 4px; border-radius: 6px;
+    font-size: 11px; line-height: 1; margin-left: 2px;
+  }
+  .f-edit-btn:hover { background: rgba(255, 255, 255, .1); color: var(--txt); filter: none; }
+  .folder-badge {
+    display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+    padding: 4px 10px; font-size: 11px; font-weight: 700;
+    background: var(--fc-bg); color: var(--fc-txt); border: 1px solid rgba(255,255,255,.06);
+  }
+  .quick-folder {
+    width: auto !important; min-width: 130px; max-width: 185px;
+    padding: 5px 9px !important; font-size: 12px !important;
+    background: var(--card-2) !important;
+  }
+
+  /* ---------- Color Picker Modal Carpeta ---------- */
+  .color-grid { display: flex; gap: 8px; flex-wrap: wrap; }
+  .color-opt {
+    width: 30px; height: 30px; border-radius: 999px; padding: 0;
+    background: var(--fc); border: 2px solid transparent;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,.25);
+  }
+  .color-opt.selected { border-color: #fff; transform: scale(1.1); }
+
   .bulk-bar {
     background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius);
     padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;
     gap: 12px; flex-wrap: wrap;
   }
-  .bulk-title { font-size: 12.5px; font-weight: 700; color: var(--mut); display: flex; align-items: center; gap: 8px; }
+  .bulk-title { font-size: 12.5px; font-weight: 700; color: var(--mut); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .search-wrap { flex: 1; min-width: 210px; max-width: 340px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -373,14 +436,19 @@
           </div>
         </div>
 
+        <div class="folder-bar" id="folder-bar"></div>
+
         <div class="bulk-bar">
-          <div class="bulk-title">⚡ Acciones masivas <span class="badge b-acc" id="bulk-eligible">0 elegibles en línea</span></div>
+          <div class="bulk-title">
+            <span id="bulk-scope-label">⚡ Acciones masivas</span>
+            <span class="badge b-acc" id="bulk-eligible">0 elegibles en línea</span>
+          </div>
           <div class="cmd-group">
             <input class="monto-input" type="number" id="bulk-monto" step="1" min="0" max="500" placeholder="USD todos (0=auto)">
-            <button class="btn-ok btn-sm" data-bulk="START">▶ START todos</button>
-            <button class="btn-bad btn-sm" data-bulk="STOP">⏹ STOP todos</button>
-            <button class="btn-primary btn-sm" data-bulk="WAKE">💡 WAKE todos</button>
-            <button class="btn-warn btn-sm" data-bulk="UPDATE">⬆ UPDATE todos</button>
+            <button class="btn-ok btn-sm" data-bulk="START">▶ START</button>
+            <button class="btn-bad btn-sm" data-bulk="STOP">⏹ STOP</button>
+            <button class="btn-primary btn-sm" data-bulk="WAKE">💡 WAKE</button>
+            <button class="btn-warn btn-sm" data-bulk="UPDATE">⬆ UPDATE</button>
           </div>
         </div>
 
@@ -399,8 +467,8 @@
         </div>
 
         <div class="help-box hidden" id="help-box">
+          <b>Carpetas:</b> organiza clientes por grupo (ej. VIP, Tienda, Emuladores). Si entras a una carpeta, las <b>acciones masivas</b> se aplican solo a los equipos en línea dentro de esa carpeta.<br>
           <b>Licencias:</b> cuando una fecha de vencimiento expira, el servidor bloquea el dispositivo automáticamente hasta que renueves su fecha en <b>Editar / Licencia</b>.<br>
-          <b>Acciones masivas:</b> se envían únicamente a dispositivos permitidos, con licencia vigente y reportando en los últimos 3 minutos.<br>
           <b>Comandos:</b> <b>START</b> inicia carrera (monto en USD; 0 o vacío usa cálculo automático) · <b>STOP</b> detiene · <b>WAKE</b> despierta pantalla · <b>UPDATE</b> busca actualización OTA.
         </div>
 
@@ -434,7 +502,10 @@
         </div>
 
         <div class="toolbar">
-          <div style="min-width:220px;max-width:320px;flex:1">
+          <div style="min-width:190px;max-width:250px;flex:1">
+            <select id="cmp-folder-filter"><option value="">Todas las carpetas</option></select>
+          </div>
+          <div style="min-width:210px;max-width:300px;flex:1">
             <select id="cmp-dev-filter"><option value="">Todos los dispositivos</option></select>
           </div>
           <div class="chips" id="cmp-status-filters">
@@ -453,7 +524,10 @@
 
       <section id="tab-eventos" class="tab-view hidden" style="display:grid;gap:16px">
         <div class="toolbar">
-          <div style="min-width:210px;max-width:290px;flex:1">
+          <div style="min-width:185px;max-width:240px;flex:1">
+            <select id="ev-folder-filter"><option value="">Todas las carpetas</option></select>
+          </div>
+          <div style="min-width:205px;max-width:280px;flex:1">
             <select id="ev-dev-filter"><option value="">Todos los dispositivos</option></select>
           </div>
           <div class="chips" id="ev-filters">
@@ -563,6 +637,39 @@
   </div>
 </div>
 
+<!-- ==================== MODAL CREAR / EDITAR CARPETA ==================== -->
+<div id="folder-modal" class="modal-bg hidden">
+  <div class="modal">
+    <div class="card-title" id="folder-modal-title">📁 Nueva carpeta</div>
+    <div>
+      <label class="fld" for="folder-name">Nombre de la carpeta</label>
+      <input type="text" id="folder-name" maxlength="40" placeholder="Ej: Clientes VIP, Tienda, Emuladores…">
+    </div>
+    <div>
+      <label class="fld">Color de etiqueta</label>
+      <div class="color-grid" id="folder-color-picker">
+        <button type="button" class="color-opt fc-blue selected" data-fcolor="blue" title="Azul"></button>
+        <button type="button" class="color-opt fc-green" data-fcolor="green" title="Verde"></button>
+        <button type="button" class="color-opt fc-amber" data-fcolor="amber" title="Ámbar"></button>
+        <button type="button" class="color-opt fc-red" data-fcolor="red" title="Rojo"></button>
+        <button type="button" class="color-opt fc-purple" data-fcolor="purple" title="Morado"></button>
+        <button type="button" class="color-opt fc-cyan" data-fcolor="cyan" title="Cian"></button>
+        <button type="button" class="color-opt fc-pink" data-fcolor="pink" title="Rosa"></button>
+        <button type="button" class="color-opt fc-slate" data-fcolor="slate" title="Gris"></button>
+      </div>
+    </div>
+    <p class="card-desc hidden" id="folder-delete-hint">Si eliminas esta carpeta, sus dispositivos no se borran: pasan automáticamente a "Sin carpeta".</p>
+    <div class="row" style="justify-content:space-between">
+      <button type="button" class="btn-danger-ghost hidden" id="btn-folder-delete">🗑️ Eliminar</button>
+      <div class="row" style="margin-left:auto">
+        <button type="button" class="btn-ghost" id="btn-folder-cancel">Cancelar</button>
+        <button type="button" class="btn-primary" id="btn-folder-save">Guardar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL EDITAR CLIENTE & LICENCIA ==================== -->
 <div id="edit-modal" class="modal-bg hidden">
   <div class="modal">
     <div class="card-title">✏️ Editar cliente y licencia</div>
@@ -571,6 +678,11 @@
     <div>
       <label class="fld" for="edit-alias">Nombre / Alias del cliente</label>
       <input type="text" id="edit-alias" maxlength="80" placeholder="Ej: Juan Pérez - Teléfono 1">
+    </div>
+
+    <div>
+      <label class="fld" for="edit-folder">Carpeta</label>
+      <select id="edit-folder"><option value="">Sin carpeta</option></select>
     </div>
 
     <div>
@@ -597,6 +709,7 @@
   </div>
 </div>
 
+<!-- ==================== MODAL REVOCAR ==================== -->
 <div id="revoke-modal" class="modal-bg hidden">
   <div class="modal">
     <div class="card-title">Revocar acceso al dispositivo</div>
@@ -612,6 +725,7 @@
   </div>
 </div>
 
+<!-- ==================== MODAL ELIMINAR ==================== -->
 <div id="delete-modal" class="modal-bg hidden">
   <div class="modal">
     <div class="card-title">🗑️ Eliminar dispositivo</div>
@@ -631,11 +745,14 @@ const API = '';
 let token = localStorage.getItem('bdv_token') || '';
 let soundEnabled = localStorage.getItem('bdv_sound') === '1';
 let activeTab = 'dispositivos';
+let selectedFolder = '';
 let devFilter = 'all';
 let devSearch = '';
 let cmpFilter = 'all';
+let cmpFolderFilter = '';
 let cmpDevFilter = '';
 let evFilter = 'all';
+let evFolderFilter = '';
 let evDevFilter = '';
 let logDevActual = '';
 let rawLogs = [];
@@ -651,6 +768,8 @@ let lastSeenCompraTs = 0;
 let pendingRevokeId = '';
 let pendingDeleteId = '';
 let pendingEditId = '';
+let editingFolderId = '';
+let selectedFolderColor = 'blue';
 const montosGuardados = {};
 
 const TAB_TITLES = {
@@ -740,6 +859,18 @@ function hace(ms) {
 function etiquetaDispositivo(d) {
   if (!d) return '';
   return d.alias ? `${d.alias} · ${d.modelo || d.id}` : (d.modelo || d.id);
+}
+
+function folderMap(folders) {
+  const m = {};
+  for (const f of (folders || [])) m[f.id] = f;
+  return m;
+}
+
+function coincideCarpeta(itemFolderId, filterVal) {
+  if (!filterVal) return true;
+  if (filterVal === '__none__') return !itemFolderId;
+  return itemFolderId === filterVal;
 }
 
 function infoLicencia(expiresAt) {
@@ -874,8 +1005,74 @@ function rellenarSelectDispositivos(selectId, devs, placeholder, currentVal) {
   if (currentVal && devs.some(d => d.id === currentVal)) sel.value = currentVal;
 }
 
+function rellenarSelectCarpetas(selectId, folders, placeholder, currentVal, includeNone = true) {
+  const sel = document.getElementById(selectId);
+  const sig = JSON.stringify([placeholder, includeNone, (folders || []).map(f => [f.id, f.name])]);
+  if (sel.dataset.filled === sig) return;
+  sel.dataset.filled = sig;
+  let opts = `<option value="">${esc(placeholder)}</option>`;
+  for (const f of (folders || [])) {
+    opts += `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`;
+  }
+  if (includeNone) opts += '<option value="__none__">Sin carpeta</option>';
+  sel.innerHTML = opts;
+  if (currentVal && (currentVal === '__none__' || (folders || []).some(f => f.id === currentVal))) {
+    sel.value = currentVal;
+  }
+}
+
+function pintarBarraCarpetas(folders, devs) {
+  const fMap = folderMap(folders);
+  if (selectedFolder && selectedFolder !== '__none__' && !fMap[selectedFolder]) {
+    selectedFolder = '';
+  }
+
+  const countByFolder = {};
+  let sinCarpeta = 0;
+  for (const d of devs) {
+    if (d.folderId && fMap[d.folderId]) {
+      countByFolder[d.folderId] = (countByFolder[d.folderId] || 0) + 1;
+    } else {
+      sinCarpeta += 1;
+    }
+  }
+
+  const bar = document.getElementById('folder-bar');
+  let html = '<span class="folder-bar-label">📁 Carpetas:</span>';
+  html += `<button type="button" class="folder-pill ${selectedFolder === '' ? 'active' : ''}" data-folder-select="">
+    Todas <span class="f-cnt">${devs.length}</span>
+  </button>`;
+
+  for (const f of folders) {
+    const isAct = selectedFolder === f.id;
+    const cnt = countByFolder[f.id] || 0;
+    html += `<div class="folder-pill fc-${esc(f.color || 'blue')} ${isAct ? 'active' : ''}" data-folder-select="${esc(f.id)}">
+      <span class="f-dot"></span>
+      <span>${esc(f.name)}</span>
+      <span class="f-cnt">${cnt}</span>
+      <button type="button" class="f-edit-btn" data-folder-edit="${esc(f.id)}" title="Editar o eliminar carpeta">✏️</button>
+    </div>`;
+  }
+
+  html += `<button type="button" class="folder-pill fc-slate ${selectedFolder === '__none__' ? 'active' : ''}" data-folder-select="__none__">
+    Sin carpeta <span class="f-cnt">${sinCarpeta}</span>
+  </button>`;
+
+  html += `<button type="button" class="btn-ghost btn-sm" style="margin-left:auto" id="btn-new-folder">+ Nueva carpeta</button>`;
+  bar.innerHTML = html;
+
+  const devsEnScope = devs.filter(d => coincideCarpeta(d.folderId || '', selectedFolder));
+  const eligibleBulk = devsEnScope.filter(d => d.effectiveAllowed && d.reportando).length;
+  const scopeLabel = selectedFolder === '__none__'
+    ? '⚡ Acciones masivas · Sin carpeta'
+    : (selectedFolder && fMap[selectedFolder] ? `⚡ Acciones masivas · 📁 ${fMap[selectedFolder].name}` : '⚡ Acciones masivas · Todos');
+  document.getElementById('bulk-scope-label').textContent = scopeLabel;
+  document.getElementById('bulk-eligible').textContent = `${eligibleBulk} elegibles en línea`;
+}
+
 function pintar(s) {
   const devs = Object.values(s.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+  const folders = s.folders || [];
   const compras = s.compras || [];
   const cStats = s.compraStats || { ok: 0, fail: 0, totalUsd: 0 };
 
@@ -883,7 +1080,6 @@ function pintar(s) {
   const expired = devs.filter(d => d.expired).length;
   const effectiveOk = devs.filter(d => d.effectiveAllowed).length;
   const running = devs.filter(d => d.lastStatus && d.lastStatus.running).length;
-  const eligibleBulk = devs.filter(d => d.effectiveAllowed && d.reportando).length;
 
   const comprasHoy = compras.filter(c => esHoy(c.ts));
   const hoyOk = comprasHoy.filter(c => c.ok);
@@ -900,7 +1096,6 @@ function pintar(s) {
   document.getElementById('kpi-running-sub').textContent = `${running} en carrera · ${devs.length - online} sin reporte`;
   document.getElementById('kpi-today-usd').textContent = fmtUsd(hoyUsd);
   document.getElementById('kpi-today-count').textContent = `${hoyOk.length} exitosas hoy →`;
-  document.getElementById('bulk-eligible').textContent = `${eligibleBulk} elegibles en línea`;
 
   document.getElementById('cmp-today-ok').textContent = hoyOk.length;
   document.getElementById('cmp-today-fail').textContent = `${hoyFail.length} fallidas hoy`;
@@ -945,26 +1140,33 @@ function pintar(s) {
   rellenarSelectDispositivos('log-dev', devs, '— Selecciona un dispositivo —', logDevActual);
   rellenarSelectDispositivos('cmp-dev-filter', devs, 'Todos los dispositivos', cmpDevFilter);
   rellenarSelectDispositivos('ev-dev-filter', devs, 'Todos los dispositivos', evDevFilter);
+  rellenarSelectCarpetas('cmp-folder-filter', folders, 'Todas las carpetas', cmpFolderFilter, true);
+  rellenarSelectCarpetas('ev-folder-filter', folders, 'Todas las carpetas', evFolderFilter, true);
 
-  pintarDispositivos(devs);
-  pintarCompras(compras, s.devices || {});
+  pintarBarraCarpetas(folders, devs);
+  pintarDispositivos(devs, folders);
+  pintarCompras(compras, s.devices || {}, folders);
   pintarEventos(s.eventos || [], s.devices || {});
 }
 
-function pintarDispositivos(devs) {
+function pintarDispositivos(devs, folders) {
   const listEl = document.getElementById('devices-list');
   const active = document.activeElement;
+  if (active && active.matches && active.matches('select[data-quick-folder]')) return;
   const focusedId = (active && active.matches && active.matches('input[data-monto-id]')) ? active.dataset.montoId : null;
 
+  const fMap = folderMap(folders);
   const q = devSearch.trim().toLowerCase();
   const filtrados = devs.filter(d => {
+    if (!coincideCarpeta(d.folderId || '', selectedFolder)) return false;
     const lic = infoLicencia(d.expiresAt);
     if (devFilter === 'online' && !d.reportando) return false;
     if (devFilter === 'offline' && d.reportando) return false;
     if (devFilter === 'revoked' && d.allowed) return false;
     if (devFilter === 'expiring' && !lic.expired && !lic.soon) return false;
     if (q) {
-      const hay = `${d.alias || ''} ${d.notes || ''} ${d.modelo || ''} ${d.androidId || ''} ${d.id || ''}`.toLowerCase();
+      const fName = d.folderId && fMap[d.folderId] ? fMap[d.folderId].name : '';
+      const hay = `${d.alias || ''} ${d.notes || ''} ${d.modelo || ''} ${d.androidId || ''} ${d.id || ''} ${fName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -975,9 +1177,12 @@ function pintarDispositivos(devs) {
     return;
   }
   if (!filtrados.length) {
-    listEl.innerHTML = '<div class="empty">Ningún dispositivo coincide con el filtro actual.</div>';
+    listEl.innerHTML = '<div class="empty">Ningún dispositivo coincide con la carpeta o filtro actual.</div>';
     return;
   }
+
+  const folderOptsBase = '<option value="">📁 Sin carpeta</option>' +
+    folders.map(f => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('');
 
   listEl.innerHTML = filtrados.map(d => {
     const st = d.lastStatus || {};
@@ -986,8 +1191,11 @@ function pintarDispositivos(devs) {
     const reportando = !!d.reportando;
     const modelo = d.modelo || d.id;
     const lic = infoLicencia(d.expiresAt);
+    const fObj = d.folderId ? fMap[d.folderId] : null;
     const valMonto = montosGuardados[d.id] ?? '';
     const resumenCompras = `${stats.ok || 0} ok · ${stats.fail || 0} fallos (${fmtUsd(stats.totalUsd || 0)})`;
+    const curFid = fObj ? fObj.id : '';
+    const optsHtml = folderOptsBase.replace(`value="${esc(curFid)}"`, `value="${esc(curFid)}" selected`);
 
     return `<article class="dev-card">
       <div class="dev-head">
@@ -995,6 +1203,7 @@ function pintarDispositivos(devs) {
           <div class="dev-title">
             <span>${esc(d.alias || modelo)}</span>
             ${d.alias ? `<span class="dev-model-tag">(${esc(modelo)})</span>` : ''}
+            ${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : ''}
           </div>
           <div class="dev-meta">ID: ${esc(d.androidId || d.id)} · App v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · Último reporte ${hace(d.lastSeen)}${d.lastCommandAt ? ' · Última orden ' + hace(d.lastCommandAt) : ''}</div>
         </div>
@@ -1028,6 +1237,7 @@ function pintarDispositivos(devs) {
           <button class="btn-warn btn-sm" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
         </div>
         <div class="cmd-group">
+          ${folders.length ? `<select class="quick-folder" data-quick-folder="${esc(d.id)}" title="Mover a carpeta">${optsHtml}</select>` : ''}
           <button class="btn-ghost btn-sm" data-action="EDIT" data-id="${esc(d.id)}">✏️ Editar / Licencia</button>
           <button class="btn-ghost btn-sm" data-action="LOGS" data-id="${esc(d.id)}">📜 Logs</button>
           <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-sm" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
@@ -1044,9 +1254,13 @@ function pintarDispositivos(devs) {
   }
 }
 
-function pintarCompras(compras, devicesMap) {
+function pintarCompras(compras, devicesMap, folders) {
   const wrap = document.getElementById('compras-table-wrap');
+  const fMap = folderMap(folders);
   const filtradas = compras.filter(c => {
+    const dev = devicesMap[c.deviceId];
+    const fid = dev ? (dev.folderId || '') : (c.folderId || '');
+    if (!coincideCarpeta(fid, cmpFolderFilter)) return false;
     if (cmpDevFilter && c.deviceId !== cmpDevFilter) return false;
     if (cmpFilter === 'ok' && !c.ok) return false;
     if (cmpFilter === 'fail' && c.ok) return false;
@@ -1060,15 +1274,18 @@ function pintarCompras(compras, devicesMap) {
 
   wrap.innerHTML = `<table class="clean">
     <thead><tr>
-      <th>Fecha y hora</th><th>Cliente / Equipo</th><th>Estado</th><th>Monto</th><th>Tasa</th><th>Operación / Detalles</th>
+      <th>Fecha y hora</th><th>Cliente / Equipo</th><th>Carpeta</th><th>Estado</th><th>Monto</th><th>Tasa</th><th>Operación / Detalles</th>
     </tr></thead>
     <tbody>
       ${filtradas.map(c => {
         const d = devicesMap[c.deviceId];
         const label = d ? (d.alias || d.modelo || d.id) : (c.alias || c.modelo || c.deviceId);
+        const fid = d ? (d.folderId || '') : (c.folderId || '');
+        const fObj = fid ? fMap[fid] : null;
         return `<tr>
           <td style="white-space:nowrap;color:var(--mut);font-size:12px">${new Date(c.ts).toLocaleString('es-VE')}</td>
           <td><b>${esc(label)}</b></td>
+          <td>${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : '<span style="color:var(--mut);font-size:12px">—</span>'}</td>
           <td><span class="badge ${c.ok ? 'b-ok' : 'b-bad'}">${esc(c.status || (c.ok ? 'OK' : 'FALLO'))}</span></td>
           <td><b>${fmtUsd(c.monto)}</b></td>
           <td>${esc(c.tasa || '—')}</td>
@@ -1092,6 +1309,11 @@ function pintarEventos(eventos, devicesMap) {
   const filtrados = eventos.filter(e => {
     if (evFilter !== 'all' && e.tipo !== evFilter) return false;
     if (evDevFilter && e.deviceId !== evDevFilter) return false;
+    if (evFolderFilter) {
+      const dev = devicesMap[e.deviceId];
+      if (!dev) return false;
+      if (!coincideCarpeta(dev.folderId || '', evFolderFilter)) return false;
+    }
     return true;
   });
   const el = document.getElementById('eventos-list');
@@ -1124,16 +1346,21 @@ async function comando(id, cmd, monto) {
 async function comandoMasivo(cmd) {
   const montoRaw = parseFloat(document.getElementById('bulk-monto').value);
   const monto = isFinite(montoRaw) && montoRaw > 0 ? Math.min(montoRaw, 500) : 0;
-  if (!confirm(`¿Enviar ${cmd}${cmd === 'START' && monto > 0 ? ' (' + monto + ' USD)' : ''} a TODOS los dispositivos permitidos y en línea?`)) return;
+  const fMap = folderMap(lastState ? lastState.folders : []);
+  const scopeDesc = selectedFolder === '__none__'
+    ? 'los dispositivos SIN CARPETA'
+    : (selectedFolder && fMap[selectedFolder] ? `la carpeta "${fMap[selectedFolder].name}"` : 'TODOS los dispositivos');
+
+  if (!confirm(`¿Enviar ${cmd}${cmd === 'START' && monto > 0 ? ' (' + monto + ' USD)' : ''} a ${scopeDesc} permitidos y en línea?`)) return;
 
   const r = await fetch(API + '/panel/api/command-all', {
     method: 'POST',
     headers: h({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ command: cmd, monto, onlyOnline: true })
+    body: JSON.stringify({ command: cmd, monto, onlyOnline: true, folderId: selectedFolder })
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || 'Error en orden masiva', 'err');
-  if (!j.count) return toast('No había dispositivos elegibles en línea', 'info');
+  if (!j.count) return toast('No había dispositivos elegibles en línea en esta vista', 'info');
   toast(`Orden ${cmd} enviada a ${j.count} dispositivo(s)`, 'ok');
   refrescar();
 }
@@ -1150,6 +1377,85 @@ async function enviarAllow(id, allowed, reason) {
   refrescar();
 }
 
+async function asignarCarpetaRapida(deviceId, folderId) {
+  const r = await fetch(API + '/panel/api/device/meta', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ deviceId, folderId })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'No se pudo mover de carpeta', 'err');
+  toast(folderId ? 'Dispositivo movido de carpeta' : 'Movido a Sin carpeta', 'ok');
+  refrescar();
+}
+
+/* ---------- Modal Carpetas ---------- */
+function marcarColorCarpeta(color) {
+  selectedFolderColor = color || 'blue';
+  document.querySelectorAll('#folder-color-picker .color-opt').forEach(b => {
+    b.classList.toggle('selected', b.dataset.fcolor === selectedFolderColor);
+  });
+}
+
+function abrirModalCarpeta(folderId = '') {
+  const fObj = folderId && lastState ? (lastState.folders || []).find(f => f.id === folderId) : null;
+  editingFolderId = fObj ? fObj.id : '';
+  document.getElementById('folder-modal-title').textContent = fObj ? '✏️ Editar carpeta' : '📁 Nueva carpeta';
+  document.getElementById('folder-name').value = fObj ? fObj.name : '';
+  marcarColorCarpeta(fObj ? fObj.color : 'blue');
+  document.getElementById('btn-folder-delete').classList.toggle('hidden', !fObj);
+  document.getElementById('folder-delete-hint').classList.toggle('hidden', !fObj);
+  document.getElementById('folder-modal').classList.remove('hidden');
+  document.getElementById('folder-name').focus();
+}
+
+function cerrarModalCarpeta() {
+  editingFolderId = '';
+  document.getElementById('folder-modal').classList.add('hidden');
+}
+
+async function guardarCarpeta() {
+  const name = document.getElementById('folder-name').value.trim();
+  if (!name) return toast('Escribe un nombre para la carpeta', 'err');
+  const payload = { name, color: selectedFolderColor };
+  if (editingFolderId) payload.id = editingFolderId;
+
+  const r = await fetch(API + '/panel/api/folders', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'No se pudo guardar la carpeta', 'err');
+  const wasEdit = !!editingFolderId;
+  cerrarModalCarpeta();
+  toast(wasEdit ? 'Carpeta actualizada' : `Carpeta "${name}" creada`, 'ok');
+  refrescar();
+}
+
+async function eliminarCarpeta() {
+  if (!editingFolderId) return;
+  const fObj = lastState && (lastState.folders || []).find(f => f.id === editingFolderId);
+  if (!confirm(`¿Eliminar la carpeta "${fObj ? fObj.name : ''}"? Sus dispositivos pasarán a Sin carpeta.`)) return;
+
+  const id = editingFolderId;
+  const r = await fetch(API + '/panel/api/folders/delete', {
+    method: 'POST',
+    headers: h({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ id })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'No se pudo eliminar la carpeta', 'err');
+
+  if (selectedFolder === id) selectedFolder = '';
+  if (cmpFolderFilter === id) cmpFolderFilter = '';
+  if (evFolderFilter === id) evFolderFilter = '';
+  cerrarModalCarpeta();
+  toast('Carpeta eliminada', 'ok');
+  refrescar();
+}
+
+/* ---------- Modal Editar / Licencia ---------- */
 function actualizarPreviewLicencia() {
   const val = document.getElementById('edit-date').value;
   const el = document.getElementById('edit-lic-preview');
@@ -1170,6 +1476,13 @@ function abrirModalEditar(id) {
   document.getElementById('edit-alias').value = d.alias || '';
   document.getElementById('edit-notes').value = d.notes || '';
   document.getElementById('edit-date').value = dateToInput(d.expiresAt);
+
+  const folders = (lastState && lastState.folders) || [];
+  const sel = document.getElementById('edit-folder');
+  sel.innerHTML = '<option value="">Sin carpeta</option>' +
+    folders.map(f => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('');
+  sel.value = d.folderId && folders.some(f => f.id === d.folderId) ? d.folderId : '';
+
   actualizarPreviewLicencia();
   document.getElementById('edit-modal').classList.remove('hidden');
   document.getElementById('edit-alias').focus();
@@ -1183,6 +1496,7 @@ function cerrarModalEditar() {
 async function guardarEdicion() {
   if (!pendingEditId) return;
   const alias = document.getElementById('edit-alias').value.trim();
+  const folderId = document.getElementById('edit-folder').value;
   const notes = document.getElementById('edit-notes').value.trim();
   const dateVal = document.getElementById('edit-date').value;
   const expiresAt = dateVal ? inputToEndOfDayMs(dateVal) : 0;
@@ -1190,7 +1504,7 @@ async function guardarEdicion() {
   const r = await fetch(API + '/panel/api/device/meta', {
     method: 'POST',
     headers: h({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ deviceId: pendingEditId, alias, notes, expiresAt })
+    body: JSON.stringify({ deviceId: pendingEditId, alias, folderId, notes, expiresAt })
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || 'No se pudo guardar', 'err');
@@ -1199,6 +1513,7 @@ async function guardarEdicion() {
   refrescar();
 }
 
+/* ---------- Modal Revocar / Eliminar ---------- */
 function abrirModalRevocar(id, label) {
   pendingRevokeId = id;
   document.getElementById('revoke-dev-label').textContent = `Dispositivo: ${label}`;
@@ -1240,6 +1555,7 @@ async function confirmarEliminar() {
   refrescar();
 }
 
+/* ---------- Tasa & OTA & Logs ---------- */
 async function setRate(v) {
   let rate = 0;
   if (v !== 0) {
@@ -1319,6 +1635,7 @@ async function cargarLogs() {
   pintarLogs();
 }
 
+/* ---------- Listeners ---------- */
 document.getElementById('btn-login').addEventListener('click', login);
 document.getElementById('pass').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
 document.getElementById('btn-logout').addEventListener('click', logout);
@@ -1336,13 +1653,47 @@ document.getElementById('kpi-bcv-card').addEventListener('click', () => {
   setTimeout(() => document.getElementById('rate').focus(), 60);
 });
 
+document.getElementById('folder-bar').addEventListener('click', e => {
+  if (e.target.closest('#btn-new-folder')) {
+    abrirModalCarpeta('');
+    return;
+  }
+  const editBtn = e.target.closest('[data-folder-edit]');
+  if (editBtn) {
+    e.stopPropagation();
+    abrirModalCarpeta(editBtn.dataset.folderEdit);
+    return;
+  }
+  const pill = e.target.closest('[data-folder-select]');
+  if (pill) {
+    selectedFolder = pill.dataset.folderSelect;
+    if (lastState) {
+      const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+      pintarBarraCarpetas(lastState.folders || [], devs);
+      pintarDispositivos(devs, lastState.folders || []);
+    }
+  }
+});
+
+document.getElementById('folder-color-picker').addEventListener('click', e => {
+  const btn = e.target.closest('[data-fcolor]');
+  if (btn) marcarColorCarpeta(btn.dataset.fcolor);
+});
+document.getElementById('folder-name').addEventListener('keydown', e => { if (e.key === 'Enter') guardarCarpeta(); });
+document.getElementById('btn-folder-cancel').addEventListener('click', cerrarModalCarpeta);
+document.getElementById('btn-folder-save').addEventListener('click', guardarCarpeta);
+document.getElementById('btn-folder-delete').addEventListener('click', eliminarCarpeta);
+
 document.querySelectorAll('button[data-bulk]').forEach(btn => {
   btn.addEventListener('click', () => comandoMasivo(btn.dataset.bulk));
 });
 
 document.getElementById('dev-search').addEventListener('input', e => {
   devSearch = e.target.value;
-  if (lastState) pintarDispositivos(Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen));
+  if (lastState) {
+    const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+    pintarDispositivos(devs, lastState.folders || []);
+  }
 });
 
 document.getElementById('dev-filters').addEventListener('click', e => {
@@ -1350,12 +1701,20 @@ document.getElementById('dev-filters').addEventListener('click', e => {
   if (!btn) return;
   devFilter = btn.dataset.filter;
   document.querySelectorAll('#dev-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
-  if (lastState) pintarDispositivos(Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen));
+  if (lastState) {
+    const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+    pintarDispositivos(devs, lastState.folders || []);
+  }
+});
+
+document.getElementById('cmp-folder-filter').addEventListener('change', e => {
+  cmpFolderFilter = e.target.value;
+  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
 });
 
 document.getElementById('cmp-dev-filter').addEventListener('change', e => {
   cmpDevFilter = e.target.value;
-  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {});
+  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
 });
 
 document.getElementById('cmp-status-filters').addEventListener('click', e => {
@@ -1363,7 +1722,12 @@ document.getElementById('cmp-status-filters').addEventListener('click', e => {
   if (!btn) return;
   cmpFilter = btn.dataset.cmpFilter;
   document.querySelectorAll('#cmp-status-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
-  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {});
+  if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
+});
+
+document.getElementById('ev-folder-filter').addEventListener('change', e => {
+  evFolderFilter = e.target.value;
+  if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
 });
 
 document.getElementById('ev-dev-filter').addEventListener('change', e => {
@@ -1387,6 +1751,13 @@ const devicesList = document.getElementById('devices-list');
 devicesList.addEventListener('input', e => {
   const inp = e.target.closest('input[data-monto-id]');
   if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
+});
+devicesList.addEventListener('change', e => {
+  const sel = e.target.closest('select[data-quick-folder]');
+  if (sel) {
+    sel.blur();
+    asignarCarpetaRapida(sel.dataset.quickFolder, sel.value);
+  }
 });
 devicesList.addEventListener('click', e => {
   const btn = e.target.closest('button[data-action]');
