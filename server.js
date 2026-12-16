@@ -28,6 +28,7 @@ const APK_META_FILE = path.join(APK_DIR, 'meta.json');
 const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
 
 const MAX_DEVICES = 500;
+const MAX_FOLDERS = 50;
 const MAX_DEVICE_ID_LEN = 120;
 const MAX_EVENTOS = 150;
 const MAX_COMPRAS = 250;
@@ -37,6 +38,8 @@ const HEARTBEAT_MS = 3 * 60 * 1000;
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_INTENTOS = 10;
+
+const FOLDER_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate'];
 
 const BCV_ENDPOINTS = {
   dolares_oficial: 'https://ve.dolarapi.com/v1/dolares/oficial',
@@ -50,6 +53,7 @@ const BCV_ENDPOINTS = {
 // ---------------------------------------------------------------------------
 let state = {
   devices: {},
+  folders: [],
   eventos: [],
   compras: [],
   compraStats: { ok: 0, fail: 0, totalUsd: 0 },
@@ -78,6 +82,7 @@ function nuevoDispositivo(id) {
     androidId: info.androidId,
     alias: '',
     notes: '',
+    folderId: '',
     expiresAt: 0,
     allowed: AUTO_APPROVE,
     reason: '',
@@ -112,6 +117,11 @@ function nombreVisible(dev) {
   return dev.alias ? `${dev.alias} (${dev.modelo || dev.id})` : (dev.modelo || dev.id);
 }
 
+function getFolderById(folderId) {
+  if (!folderId) return null;
+  return state.folders.find((f) => f.id === folderId) || null;
+}
+
 function getDevice(rawId, crear) {
   const id = limpiarDeviceId(rawId);
   if (!id) return null;
@@ -126,6 +136,7 @@ function getDevice(rawId, crear) {
 function normalizarDispositivos() {
   if (!Array.isArray(state.eventos)) state.eventos = [];
   if (!Array.isArray(state.compras)) state.compras = [];
+  if (!Array.isArray(state.folders)) state.folders = [];
   if (!state.compraStats || typeof state.compraStats !== 'object') {
     state.compraStats = { ok: 0, fail: 0, totalUsd: 0 };
   }
@@ -137,6 +148,22 @@ function normalizarDispositivos() {
     if (state.bcv.fechaActualizacion === undefined) state.bcv.fechaActualizacion = '';
     if (!BCV_ENDPOINTS[state.bcv.source]) state.bcv.source = state.bcvSource;
   }
+
+  const seenFolderIds = new Set();
+  state.folders = state.folders
+    .filter((f) => f && typeof f === 'object' && String(f.id || '').trim() && String(f.name || '').trim())
+    .slice(0, MAX_FOLDERS)
+    .map((f) => ({
+      id: String(f.id).trim().slice(0, 40),
+      name: String(f.name).trim().slice(0, 40),
+      color: FOLDER_COLORS.includes(f.color) ? f.color : 'blue',
+      createdAt: Number(f.createdAt) || Date.now(),
+    }))
+    .filter((f) => {
+      if (seenFolderIds.has(f.id)) return false;
+      seenFolderIds.add(f.id);
+      return true;
+    });
 
   for (const id of Object.keys(state.devices)) {
     if (!id.trim()) {
@@ -152,6 +179,7 @@ function normalizarDispositivos() {
     if (d.alias === undefined) d.alias = '';
     if (d.notes === undefined) d.notes = '';
     if (d.expiresAt === undefined) d.expiresAt = 0;
+    if (!d.folderId || !seenFolderIds.has(d.folderId)) d.folderId = '';
     if (!d.stats || typeof d.stats !== 'object') d.stats = { ok: 0, fail: 0, totalUsd: 0 };
     if (!Array.isArray(d.logs)) d.logs = [];
   }
@@ -572,6 +600,7 @@ const server = http.createServer(async (req, res) => {
         deviceId,
         alias: dev.alias || '',
         modelo: dev.modelo || deviceId,
+        folderId: dev.folderId || '',
         status,
         monto,
         tasa,
@@ -690,6 +719,7 @@ const server = http.createServer(async (req, res) => {
         }
         return enviarJson(res, 200, {
           devices: dispositivos,
+          folders: state.folders,
           heartbeatMs: HEARTBEAT_MS,
           eventos: state.eventos.slice(0, 120),
           compras: state.compras.slice(0, 200),
@@ -703,6 +733,56 @@ const server = http.createServer(async (req, res) => {
           apk: leerMetaApk(),
           autoApprove: AUTO_APPROVE,
         });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/folders') {
+        const j = (await leerJson(req, 8192)) || {};
+        const name = String(j.name || '').trim().slice(0, 40);
+        const color = FOLDER_COLORS.includes(j.color) ? j.color : 'blue';
+        if (!name) return enviarJson(res, 400, { error: 'El nombre de la carpeta es obligatorio' });
+
+        const editId = String(j.id || '').trim();
+        if (editId) {
+          const folder = getFolderById(editId);
+          if (!folder) return enviarJson(res, 404, { error: 'Carpeta no encontrada' });
+          folder.name = name;
+          folder.color = color;
+          agregarEvento('sistema', '', { info: `Carpeta actualizada: ${name}` });
+          return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
+        }
+
+        if (state.folders.length >= MAX_FOLDERS) {
+          return enviarJson(res, 400, { error: `Limite maximo de ${MAX_FOLDERS} carpetas alcanzado` });
+        }
+        const folder = {
+          id: 'f-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          name,
+          color,
+          createdAt: Date.now(),
+        };
+        state.folders.push(folder);
+        agregarEvento('sistema', '', { info: `Carpeta creada: ${name}` });
+        return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/folders/delete') {
+        const j = (await leerJson(req, 4096)) || {};
+        const id = String(j.id || '').trim();
+        const idx = state.folders.findIndex((f) => f.id === id);
+        if (idx === -1) return enviarJson(res, 404, { error: 'Carpeta no encontrada' });
+
+        const removed = state.folders.splice(idx, 1)[0];
+        let moved = 0;
+        for (const devId of Object.keys(state.devices)) {
+          if (state.devices[devId].folderId === id) {
+            state.devices[devId].folderId = '';
+            moved += 1;
+          }
+        }
+        agregarEvento('sistema', '', {
+          info: `Carpeta eliminada: ${removed.name} (${moved} equipo(s) movidos a Sin carpeta)`,
+        });
+        return enviarJson(res, 200, { ok: true, moved, folders: state.folders });
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/command') {
@@ -740,12 +820,21 @@ const server = http.createServer(async (req, res) => {
         if (monto < 0) monto = 0;
         if (monto > 500) monto = 500;
         const onlyOnline = j.onlyOnline !== false;
+        const folderId = String(j.folderId || '').trim();
         const ahora = Date.now();
         let count = 0;
         let skipped = 0;
 
         for (const id of Object.keys(state.devices)) {
           const dev = state.devices[id];
+          if (folderId === '__none__' && dev.folderId) {
+            skipped += 1;
+            continue;
+          }
+          if (folderId && folderId !== '__none__' && dev.folderId !== folderId) {
+            skipped += 1;
+            continue;
+          }
           const reportando = dev.lastSeen > 0 && (ahora - dev.lastSeen) < HEARTBEAT_MS;
           const permitido = !!dev.allowed && !estaVencido(dev, ahora);
           if (!permitido || (onlyOnline && !reportando)) {
@@ -761,10 +850,14 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (count > 0) {
-          agregarEvento('comando', 'TODOS', {
+          const folderObj = folderId && folderId !== '__none__' ? getFolderById(folderId) : null;
+          const scopeTxt = folderId === '__none__'
+            ? ' [Sin carpeta]'
+            : (folderObj ? ` [Carpeta: ${folderObj.name}]` : '');
+          agregarEvento('comando', folderObj ? folderObj.name : 'TODOS', {
             command: cmd,
             monto,
-            info: `Orden masiva encolada en ${count} dispositivo(s)`,
+            info: `Orden masiva encolada en ${count} dispositivo(s)${scopeTxt}`,
           });
         }
         return enviarJson(res, 200, { ok: true, count, skipped });
@@ -777,16 +870,22 @@ const server = http.createServer(async (req, res) => {
 
         if (j.alias !== undefined) dev.alias = String(j.alias || '').trim().slice(0, 80);
         if (j.notes !== undefined) dev.notes = String(j.notes || '').trim().slice(0, 400);
+        if (j.folderId !== undefined) {
+          const fid = String(j.folderId || '').trim();
+          dev.folderId = fid && getFolderById(fid) ? fid : '';
+        }
         if (j.expiresAt !== undefined) {
           const exp = Number(j.expiresAt);
           dev.expiresAt = isFinite(exp) && exp > 0 ? Math.floor(exp) : 0;
         }
 
+        const folderObj = getFolderById(dev.folderId);
+        const folderInfo = folderObj ? `carpeta: ${folderObj.name}` : 'sin carpeta';
         const licInfo = dev.expiresAt > 0
           ? `licencia hasta ${new Date(dev.expiresAt).toLocaleDateString('es-VE')}`
           : 'sin vencimiento';
         agregarEvento('dispositivo', dev.id, {
-          info: `Ficha actualizada (${nombreVisible(dev)} · ${licInfo})`,
+          info: `Ficha actualizada (${nombreVisible(dev)} · ${folderInfo} · ${licInfo})`,
         });
         return enviarJson(res, 200, { ok: true });
       }
