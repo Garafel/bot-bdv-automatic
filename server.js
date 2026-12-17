@@ -5,6 +5,7 @@
 // - Endpoints de la app: /health, /api/device/check, /api/status,
 //   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
 //   /api/update/check, /api/update/download
+// - Soporta dos apps aisladas en el mismo celular: BOT ('bot') y BDV Mod ('bdv')
 // - Panel de manager: / (protegido por contrasena, ver MANAGER_PASSWORD)
 // - Persistencia: Upstash Redis (REST) con respaldo local en data/state.json
 // ============================================================================
@@ -29,7 +30,7 @@ const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
 
 const MAX_DEVICES = 500;
 const MAX_FOLDERS = 50;
-const MAX_DEVICE_ID_LEN = 120;
+const MAX_DEVICE_ID_LEN = 140;
 const MAX_EVENTOS = 150;
 const MAX_COMPRAS = 250;
 const MAX_LOGS_POR_DISPOSITIVO = 80;
@@ -39,6 +40,7 @@ const HEARTBEAT_MS = 3 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_INTENTOS = 10;
 
+const BDV_PREFIX = 'bdv::';
 const FOLDER_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate'];
 
 const BCV_ENDPOINTS = {
@@ -68,16 +70,66 @@ function limpiarDeviceId(raw) {
   return id;
 }
 
-function parseModelo(id) {
-  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(String(id || '').trim());
-  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
-  return { modelo: String(id || '').trim(), androidId: '' };
+function quitarPrefijoBdv(id) {
+  const s = String(id || '').trim();
+  return s.startsWith(BDV_PREFIX) ? s.slice(BDV_PREFIX.length) : s;
 }
 
-function nuevoDispositivo(id) {
-  const info = parseModelo(id);
+function parseModelo(id) {
+  const limpio = quitarPrefijoBdv(id);
+  const m = /^(\S.*?)\s*\[([^\]]*)\]$/.exec(limpio);
+  if (m) return { modelo: m[1].trim(), androidId: m[2].trim() };
+  return { modelo: limpio, androidId: '' };
+}
+
+function detectarAppType(hint) {
+  if (!hint || typeof hint !== 'object') return 'bot';
+  if (hint.appType === 'bdv' || hint.appType === 'bot') return hint.appType;
+  const ver = String(hint.appVersion || '');
+  const scr = String(hint.screen || '');
+  const det = String(hint.details || '');
+  if (/bdv_?mod|bdv_?app|bdv_?digital/i.test(ver)) return 'bdv';
+  if (/^bdv_/i.test(scr)) return 'bdv';
+  if (/huella\s*autom/i.test(det)) return 'bdv';
+  if (Array.isArray(hint.lines)) {
+    const sample = hint.lines.slice(-10).join('\n');
+    if (/bdv_?mod|bdv_?app_abierta|huella\s*autom/i.test(sample)) return 'bdv';
+  }
+  return 'bot';
+}
+
+function resolverClaveDispositivo(rawId, hint = {}) {
+  const limpio = limpiarDeviceId(rawId);
+  if (!limpio) return { key: '', rawDeviceId: '', appType: 'bot' };
+  if (limpio.startsWith(BDV_PREFIX)) {
+    return { key: limpio, rawDeviceId: limpio.slice(BDV_PREFIX.length), appType: 'bdv' };
+  }
+
+  const detectado = detectarAppType(hint);
+  if (detectado === 'bdv') {
+    return { key: BDV_PREFIX + limpio, rawDeviceId: limpio, appType: 'bdv' };
+  }
+
+  const tienePistaBot = !!(
+    String(hint.appVersion || '').trim() ||
+    String(hint.screen || '').trim() ||
+    String(hint.details || '').trim()
+  );
+
+  // Si un endpoint llega sin version ni pantalla (ej. /api/logs) y solo existe ficha BDV
+  if (!tienePistaBot && state.devices[BDV_PREFIX + limpio] && !state.devices[limpio]) {
+    return { key: BDV_PREFIX + limpio, rawDeviceId: limpio, appType: 'bdv' };
+  }
+
+  return { key: limpio, rawDeviceId: limpio, appType: 'bot' };
+}
+
+function nuevoDispositivo(key, rawDeviceId, appType) {
+  const info = parseModelo(rawDeviceId || key);
   return {
-    id,
+    id: key,
+    rawDeviceId: rawDeviceId || quitarPrefijoBdv(key),
+    appType: appType === 'bdv' ? 'bdv' : 'bot',
     modelo: info.modelo,
     androidId: info.androidId,
     alias: '',
@@ -114,7 +166,7 @@ function esCompraExitosa(status) {
 
 function nombreVisible(dev) {
   if (!dev) return '';
-  return dev.alias ? `${dev.alias} (${dev.modelo || dev.id})` : (dev.modelo || dev.id);
+  return dev.alias ? `${dev.alias} (${dev.modelo || dev.rawDeviceId || dev.id})` : (dev.modelo || dev.rawDeviceId || dev.id);
 }
 
 function getFolderById(folderId) {
@@ -122,15 +174,20 @@ function getFolderById(folderId) {
   return state.folders.find((f) => f.id === folderId) || null;
 }
 
-function getDevice(rawId, crear) {
-  const id = limpiarDeviceId(rawId);
-  if (!id) return null;
-  if (!state.devices[id] && crear) {
+function getDevice(rawId, crear, hint = {}) {
+  const { key, rawDeviceId, appType } = resolverClaveDispositivo(rawId, hint);
+  if (!key) return null;
+  if (!state.devices[key] && crear) {
     if (Object.keys(state.devices).length >= MAX_DEVICES) return null;
-    state.devices[id] = nuevoDispositivo(id);
-    agregarEvento('dispositivo', id, { info: 'Dispositivo registrado' });
+    state.devices[key] = nuevoDispositivo(key, rawDeviceId, appType);
+    agregarEvento(
+      'dispositivo',
+      key,
+      { info: appType === 'bdv' ? 'Dispositivo BDV Mod registrado' : 'Dispositivo Bot registrado' },
+      appType
+    );
   }
-  return state.devices[id] || null;
+  return state.devices[key] || null;
 }
 
 function normalizarDispositivos() {
@@ -165,28 +222,64 @@ function normalizarDispositivos() {
       return true;
     });
 
+  let huboMigracion = false;
   for (const id of Object.keys(state.devices)) {
     if (!id.trim()) {
       delete state.devices[id];
       continue;
     }
     const d = state.devices[id];
-    if (d.modelo === undefined) {
-      const info = parseModelo(id);
-      d.modelo = info.modelo;
-      d.androidId = info.androidId;
+    const esClaveBdv = id.startsWith(BDV_PREFIX);
+    const tipoDetectado = esClaveBdv
+      ? 'bdv'
+      : detectarAppType({
+          appType: d.appType,
+          appVersion: d.appVersion,
+          screen: d.lastStatus && d.lastStatus.screen,
+          details: d.lastStatus && d.lastStatus.details,
+        });
+
+    let targetKey = id;
+    if (tipoDetectado === 'bdv' && !esClaveBdv) {
+      const nuevaClave = BDV_PREFIX + id;
+      if (!state.devices[nuevaClave]) {
+        state.devices[nuevaClave] = d;
+        delete state.devices[id];
+        targetKey = nuevaClave;
+        huboMigracion = true;
+      }
     }
-    if (d.alias === undefined) d.alias = '';
-    if (d.notes === undefined) d.notes = '';
-    if (d.expiresAt === undefined) d.expiresAt = 0;
-    if (!d.folderId || !seenFolderIds.has(d.folderId)) d.folderId = '';
-    if (!d.stats || typeof d.stats !== 'object') d.stats = { ok: 0, fail: 0, totalUsd: 0 };
-    if (!Array.isArray(d.logs)) d.logs = [];
+
+    const dev = state.devices[targetKey];
+    dev.id = targetKey;
+    dev.appType = tipoDetectado;
+    dev.rawDeviceId = quitarPrefijoBdv(targetKey);
+    const info = parseModelo(dev.rawDeviceId);
+    if (!dev.modelo || dev.modelo.startsWith(BDV_PREFIX)) dev.modelo = info.modelo;
+    if (dev.androidId === undefined) dev.androidId = info.androidId;
+    if (dev.alias === undefined) dev.alias = '';
+    if (dev.notes === undefined) dev.notes = '';
+    if (dev.expiresAt === undefined) dev.expiresAt = 0;
+    if (!dev.folderId || !seenFolderIds.has(dev.folderId)) dev.folderId = '';
+    if (!dev.stats || typeof dev.stats !== 'object') dev.stats = { ok: 0, fail: 0, totalUsd: 0 };
+    if (!Array.isArray(dev.logs)) dev.logs = [];
+    if (dev.appType === 'bdv') dev.pendingCommand = null;
   }
+
+  for (const ev of state.eventos) {
+    if (!ev.appType) {
+      const dev = state.devices[ev.deviceId] || state.devices[BDV_PREFIX + ev.deviceId];
+      ev.appType = dev ? dev.appType : (ev.tipo === 'sistema' ? 'sistema' : 'bot');
+    }
+  }
+
+  if (huboMigracion) programarGuardado(true);
 }
 
-function agregarEvento(tipo, deviceId, data) {
-  state.eventos.unshift({ ts: Date.now(), tipo, deviceId, data });
+function agregarEvento(tipo, deviceId, data, appTypeOverride) {
+  const dev = state.devices[deviceId];
+  const appType = appTypeOverride || (dev ? dev.appType : (tipo === 'sistema' ? 'sistema' : 'bot'));
+  state.eventos.unshift({ ts: Date.now(), tipo, deviceId, appType, data });
   if (state.eventos.length > MAX_EVENTOS) state.eventos.length = MAX_EVENTOS;
   programarGuardado(true);
 }
@@ -495,9 +588,10 @@ const server = http.createServer(async (req, res) => {
       const deviceId = limpiarDeviceId(u.searchParams.get('deviceId'));
       const appVersion = String(u.searchParams.get('appVersion') || '').slice(0, 32);
       const appVersionCode = parseInt(u.searchParams.get('appVersionCode') || '0', 10) || 0;
+      const appParam = String(u.searchParams.get('appType') || '').toLowerCase();
       if (!deviceId) return enviarJson(res, 200, { allowed: false, reason: 'deviceId faltante o invalido' });
 
-      const dev = getDevice(deviceId, true);
+      const dev = getDevice(deviceId, true, { appVersion, appType: appParam });
       if (!dev) return enviarJson(res, 429, { allowed: false, reason: 'Limite de dispositivos alcanzado' });
 
       dev.lastSeen = Date.now();
@@ -512,17 +606,17 @@ const server = http.createServer(async (req, res) => {
         : (vencido ? 'Licencia vencida. Contacta al administrador para renovar.' : '');
 
       const respuesta = { allowed: permitido, reason: motivo };
-      if (permitido && dev.pendingCommand) {
+      if (dev.appType === 'bot' && permitido && dev.pendingCommand) {
         const cmd = dev.pendingCommand;
         dev.pendingCommand = null;
         dev.lastCommandId = cmd.commandId;
         dev.lastCommandAt = Date.now();
-        agregarEvento('comando', deviceId, {
+        agregarEvento('comando', dev.id, {
           command: cmd.command,
           monto: cmd.monto,
           commandId: cmd.commandId,
           info: 'Entregado al dispositivo',
-        });
+        }, 'bot');
         respuesta.command = cmd.command;
         respuesta.monto = cmd.monto || 0;
         respuesta.commandId = cmd.commandId;
@@ -535,7 +629,12 @@ const server = http.createServer(async (req, res) => {
       const deviceId = limpiarDeviceId(j.deviceId);
       if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
 
-      const dev = getDevice(deviceId, true);
+      const dev = getDevice(deviceId, true, {
+        appVersion: j.appVersion,
+        appType: j.appType,
+        screen: j.screen,
+        details: j.details,
+      });
       if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
 
       dev.lastSeen = Date.now();
@@ -557,12 +656,12 @@ const server = http.createServer(async (req, res) => {
       const deviceId = limpiarDeviceId(j.deviceId);
       if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
 
-      const dev = getDevice(deviceId, true);
+      const dev = getDevice(deviceId, true, { appType: 'bot' });
       if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
 
       dev.lastSeen = Date.now();
       dev.lastPrimerPaso = { ts: Date.now(), monto: Number(j.monto) || 0, details: String(j.details || '') };
-      agregarEvento('primer-paso', deviceId, { monto: Number(j.monto) || 0, details: String(j.details || '') });
+      agregarEvento('primer-paso', dev.id, { monto: Number(j.monto) || 0, details: String(j.details || '') }, 'bot');
       return enviarJson(res, 200, { ok: true });
     }
 
@@ -571,7 +670,7 @@ const server = http.createServer(async (req, res) => {
       const deviceId = limpiarDeviceId(j.deviceId);
       if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
 
-      const dev = getDevice(deviceId, true);
+      const dev = getDevice(deviceId, true, { appType: 'bot' });
       if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
 
       const ahora = Date.now();
@@ -597,9 +696,9 @@ const server = http.createServer(async (req, res) => {
 
       state.compras.unshift({
         ts: ahora,
-        deviceId,
+        deviceId: dev.id,
         alias: dev.alias || '',
-        modelo: dev.modelo || deviceId,
+        modelo: dev.modelo || dev.rawDeviceId,
         folderId: dev.folderId || '',
         status,
         monto,
@@ -610,7 +709,7 @@ const server = http.createServer(async (req, res) => {
       });
       if (state.compras.length > MAX_COMPRAS) state.compras.length = MAX_COMPRAS;
 
-      agregarEvento('compra', deviceId, { status, monto, tasa, operacion, detalles, ok });
+      agregarEvento('compra', dev.id, { status, monto, tasa, operacion, detalles, ok }, 'bot');
       return enviarJson(res, 200, { ok: true });
     }
 
@@ -619,8 +718,14 @@ const server = http.createServer(async (req, res) => {
       const deviceId = limpiarDeviceId(j.deviceId);
       if (!deviceId) return enviarJson(res, 400, { error: 'deviceId faltante o invalido' });
 
-      const dev = state.devices[deviceId];
-      if (dev) agregarLog(dev, j.lines || []);
+      const lines = Array.isArray(j.lines) ? j.lines : (j.lines ? [j.lines] : []);
+      const { key } = resolverClaveDispositivo(deviceId, {
+        appVersion: j.appVersion,
+        appType: j.appType,
+        lines,
+      });
+      const dev = state.devices[key] || state.devices[deviceId] || state.devices[BDV_PREFIX + deviceId];
+      if (dev) agregarLog(dev, lines);
       return enviarJson(res, 200, { ok: true });
     }
 
@@ -711,6 +816,8 @@ const server = http.createServer(async (req, res) => {
           const d = state.devices[id];
           const vencido = estaVencido(d, ahora);
           dispositivos[id] = Object.assign({}, d, {
+            appType: d.appType === 'bdv' ? 'bdv' : 'bot',
+            rawDeviceId: d.rawDeviceId || quitarPrefijoBdv(id),
             reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
             sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
             expired: vencido,
@@ -747,7 +854,7 @@ const server = http.createServer(async (req, res) => {
           if (!folder) return enviarJson(res, 404, { error: 'Carpeta no encontrada' });
           folder.name = name;
           folder.color = color;
-          agregarEvento('sistema', '', { info: `Carpeta actualizada: ${name}` });
+          agregarEvento('sistema', '', { info: `Carpeta actualizada: ${name}` }, 'sistema');
           return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
         }
 
@@ -761,7 +868,7 @@ const server = http.createServer(async (req, res) => {
           createdAt: Date.now(),
         };
         state.folders.push(folder);
-        agregarEvento('sistema', '', { info: `Carpeta creada: ${name}` });
+        agregarEvento('sistema', '', { info: `Carpeta creada: ${name}` }, 'sistema');
         return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
       }
 
@@ -781,7 +888,7 @@ const server = http.createServer(async (req, res) => {
         }
         agregarEvento('sistema', '', {
           info: `Carpeta eliminada: ${removed.name} (${moved} equipo(s) movidos a Sin carpeta)`,
-        });
+        }, 'sistema');
         return enviarJson(res, 200, { ok: true, moved, folders: state.folders });
       }
 
@@ -790,6 +897,9 @@ const server = http.createServer(async (req, res) => {
         const dev = state.devices[limpiarDeviceId(j.deviceId)];
         const cmd = String(j.command || '').toUpperCase();
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (dev.appType === 'bdv') {
+          return enviarJson(res, 400, { error: 'BDV Mod no admite comandos remotos' });
+        }
         if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
           return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
         }
@@ -806,7 +916,7 @@ const server = http.createServer(async (req, res) => {
           monto,
           commandId: dev.pendingCommand.commandId,
           info: 'Encolado por el manager',
-        });
+        }, 'bot');
         return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll del dispositivo (~4 s)' });
       }
 
@@ -827,6 +937,7 @@ const server = http.createServer(async (req, res) => {
 
         for (const id of Object.keys(state.devices)) {
           const dev = state.devices[id];
+          if (dev.appType !== 'bot') continue;
           if (folderId === '__none__' && dev.folderId) {
             skipped += 1;
             continue;
@@ -857,8 +968,8 @@ const server = http.createServer(async (req, res) => {
           agregarEvento('comando', folderObj ? folderObj.name : 'TODOS', {
             command: cmd,
             monto,
-            info: `Orden masiva encolada en ${count} dispositivo(s)${scopeTxt}`,
-          });
+            info: `Orden masiva encolada en ${count} bot(s)${scopeTxt}`,
+          }, 'bot');
         }
         return enviarJson(res, 200, { ok: true, count, skipped });
       }
@@ -886,7 +997,7 @@ const server = http.createServer(async (req, res) => {
           : 'sin vencimiento';
         agregarEvento('dispositivo', dev.id, {
           info: `Ficha actualizada (${nombreVisible(dev)} · ${folderInfo} · ${licInfo})`,
-        });
+        }, dev.appType);
         return enviarJson(res, 200, { ok: true });
       }
 
@@ -896,8 +1007,9 @@ const server = http.createServer(async (req, res) => {
         const dev = state.devices[id];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         const label = nombreVisible(dev);
+        const appType = dev.appType;
         delete state.devices[id];
-        agregarEvento('dispositivo', id, { info: `Dispositivo eliminado del panel (${label})` });
+        agregarEvento('dispositivo', id, { info: `Dispositivo eliminado del panel (${label})` }, appType);
         return enviarJson(res, 200, { ok: true });
       }
 
@@ -909,7 +1021,7 @@ const server = http.createServer(async (req, res) => {
         dev.reason = dev.allowed ? '' : String(j.reason || 'Acceso revocado por el administrador');
         agregarEvento('dispositivo', dev.id, {
           info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason,
-        });
+        }, dev.appType);
         return enviarJson(res, 200, { ok: true });
       }
 
@@ -920,7 +1032,7 @@ const server = http.createServer(async (req, res) => {
           await consultarBcvApi(true);
           agregarEvento('sistema', '', {
             info: `Fuente BCV cambiada a ${j.source} (${state.bcv.rate || 0})`,
-          });
+          }, 'sistema');
           return enviarJson(res, 200, { ok: true, bcvSource: state.bcvSource, bcv: state.bcv });
         }
         if (j.refresh) {
@@ -932,7 +1044,7 @@ const server = http.createServer(async (req, res) => {
         state.manualRate = r > 0 ? r : 0;
         agregarEvento('sistema', '', {
           info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)',
-        });
+        }, 'sistema');
         return enviarJson(res, 200, { ok: true, manualRate: state.manualRate });
       }
 
@@ -956,7 +1068,7 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(APK_META_FILE, JSON.stringify(meta, null, 2));
         agregarEvento('sistema', '', {
           info: `APK publicada: ${filename} v${versionName || versionCode} (${cuerpo.length} bytes)`,
-        });
+        }, 'sistema');
         return enviarJson(res, 200, { ok: true, meta });
       }
 
@@ -968,7 +1080,7 @@ const server = http.createServer(async (req, res) => {
             if (fs.existsSync(rutaApk)) fs.unlinkSync(rutaApk);
             if (fs.existsSync(APK_META_FILE)) fs.unlinkSync(APK_META_FILE);
           }
-          agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' });
+          agregarEvento('sistema', '', { info: 'APK OTA eliminada; la app ya no vera actualizaciones' }, 'sistema');
         } catch (e) { return enviarJson(res, 500, { error: e.message }); }
         return enviarJson(res, 200, { ok: true });
       }
