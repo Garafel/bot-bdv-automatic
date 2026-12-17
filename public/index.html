@@ -23,6 +23,8 @@
     --warn: #f59e0b;
     --warn-soft: rgba(245, 158, 11, 0.15);
     --purp: #a78bfa;
+    --cyan: #06b6d4;
+    --cyan-soft: rgba(6, 182, 212, 0.15);
     --radius: 12px;
   }
 
@@ -55,6 +57,7 @@
   .btn-ghost { background: var(--card-2); color: var(--txt); border: 1px solid var(--line); }
   .btn-danger-ghost { background: var(--bad-soft); color: #fca5a5; border: 1px solid rgba(239, 68, 68, .35); }
   .btn-sm { padding: 6px 11px; font-size: 12px; }
+  .btn-xs { padding: 4px 8px; font-size: 11.5px; }
 
   input[type=text], input[type=number], input[type=password], input[type=date], select, textarea {
     background: var(--bg-elev); border: 1px solid var(--line); color: var(--txt);
@@ -81,14 +84,14 @@
   #panel { display: flex; min-height: 100vh; width: 100%; }
 
   .sidebar {
-    width: 240px; flex-shrink: 0; background: var(--bg-elev);
+    width: 245px; flex-shrink: 0; background: var(--bg-elev);
     border-right: 1px solid var(--line-soft); padding: 18px 14px;
     display: flex; flex-direction: column; gap: 6px;
     position: sticky; top: 0; height: 100vh;
   }
   .brand {
     display: flex; align-items: center; gap: 10px; padding: 6px 10px 18px;
-    border-bottom: 1px solid var(--line-soft); margin-bottom: 8px;
+    border-bottom: 1px solid var(--line-soft); margin-bottom: 6px;
   }
   .brand-dot {
     width: 30px; height: 30px; border-radius: 9px; background: var(--acc);
@@ -97,12 +100,17 @@
   .brand-name { font-size: 15px; font-weight: 800; letter-spacing: -.01em; line-height: 1.1; }
   .brand-name small { display: block; font-size: 11px; font-weight: 500; color: var(--mut); }
 
+  .nav-sep {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em;
+    color: var(--mut); padding: 8px 10px 2px; opacity: .75;
+  }
   .nav-btn {
     width: 100%; justify-content: flex-start; padding: 10px 12px; border-radius: 9px;
     background: transparent; color: var(--mut); font-weight: 600; font-size: 13.5px;
   }
   .nav-btn:hover { background: rgba(255, 255, 255, .04); color: var(--txt); filter: none; }
   .nav-btn.active { background: var(--acc-soft); color: #93c5fd; }
+  .nav-btn.active-bdv { background: var(--cyan-soft); color: #67e8f9; }
   .nav-count {
     margin-left: auto; background: var(--card-2); color: var(--txt);
     font-size: 11px; padding: 2px 7px; border-radius: 999px;
@@ -127,7 +135,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     position: sticky; top: 0; z-index: 20;
   }
-  .topbar h1 { font-size: 17px; font-weight: 700; }
+  .topbar h1 { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
   .topbar-right { display: flex; align-items: center; gap: 10px; }
   .mobile-logout { display: none; }
 
@@ -165,14 +173,8 @@
     border-color: var(--fc, var(--acc));
     color: var(--fc-txt, #93c5fd);
   }
-  .f-dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: var(--fc, var(--mut)); flex-shrink: 0;
-  }
-  .f-cnt {
-    font-size: 11px; padding: 1px 6px; border-radius: 999px;
-    background: rgba(15, 23, 42, .65); color: var(--txt);
-  }
+  .f-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fc, var(--mut)); flex-shrink: 0; }
+  .f-cnt { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: rgba(15, 23, 42, .65); color: var(--txt); }
   .f-edit-btn {
     background: transparent; color: var(--mut); padding: 2px 4px; border-radius: 6px;
     font-size: 11px; line-height: 1; margin-left: 2px;
@@ -184,12 +186,11 @@
     background: var(--fc-bg); color: var(--fc-txt); border: 1px solid rgba(255,255,255,.06);
   }
   .quick-folder {
-    width: auto !important; min-width: 130px; max-width: 185px;
+    width: auto !important; min-width: 128px; max-width: 180px;
     padding: 5px 9px !important; font-size: 12px !important;
     background: var(--card-2) !important;
   }
 
-  /* ---------- Color Picker Modal Carpeta ---------- */
   .color-grid { display: flex; gap: 8px; flex-wrap: wrap; }
   .color-opt {
     width: 30px; height: 30px; border-radius: 999px; padding: 0;
@@ -213,19 +214,44 @@
   }
   .chip.active { background: var(--acc-soft); border-color: var(--acc); color: #93c5fd; }
 
+  .view-toggle {
+    display: inline-flex; background: var(--card); border: 1px solid var(--line);
+    border-radius: 9px; padding: 2px; gap: 2px;
+  }
+  .view-toggle button {
+    background: transparent; color: var(--mut); padding: 5px 10px; font-size: 12px; border-radius: 7px;
+  }
+  .view-toggle button.active { background: var(--acc-soft); color: #93c5fd; }
+
   .help-box {
     background: rgba(59, 130, 246, .08); border: 1px solid rgba(59, 130, 246, .25);
     border-radius: 10px; padding: 12px 14px; font-size: 12.5px; color: #cbd5e1; line-height: 1.6;
   }
 
+  /* ---------- Tarjetas & Modo Compacto ---------- */
   .dev-list { display: grid; gap: 14px; }
+  .dev-list.compact { gap: 8px; }
+
   .dev-card {
     background: var(--card); border: 1px solid var(--line-soft); border-radius: 14px;
     padding: 16px 18px; display: grid; gap: 13px;
   }
-  .dev-head {
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  .dev-card.bdv-card { border-left: 3px solid var(--cyan); }
+  .dev-card.bot-card { border-left: 3px solid var(--acc); }
+
+  .dev-row {
+    background: var(--card); border: 1px solid var(--line-soft); border-radius: 11px;
+    padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
   }
+  .dev-row.bdv-card { border-left: 3px solid var(--cyan); }
+  .dev-row.bot-card { border-left: 3px solid var(--acc); }
+  .dev-row-info { min-width: 220px; flex: 1; display: grid; gap: 3px; }
+  .dev-row-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .dev-row-sub { font-size: 11.5px; color: var(--mut); display: flex; gap: 8px; flex-wrap: wrap; }
+  .dev-row-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .dev-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .dev-title { font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .dev-model-tag { font-size: 12px; font-weight: 500; color: var(--mut); }
   .dev-meta { font-size: 12px; color: var(--mut); margin-top: 3px; }
@@ -243,6 +269,7 @@
   .b-bad { background: var(--bad-soft); color: #f87171; }
   .b-warn { background: var(--warn-soft); color: #fbbf24; }
   .b-acc { background: var(--acc-soft); color: #60a5fa; }
+  .b-cyan { background: var(--cyan-soft); color: #67e8f9; }
   .b-mut { background: rgba(148, 163, 184, .14); color: #cbd5e1; }
 
   .dev-stats {
@@ -267,7 +294,7 @@
     gap: 12px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line-soft);
   }
   .cmd-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .monto-input { width: 140px !important; padding: 7px 10px !important; }
+  .monto-input { width: 138px !important; padding: 7px 10px !important; }
 
   .card {
     background: var(--card); border: 1px solid var(--line-soft);
@@ -299,16 +326,20 @@
   .file-name { font-size: 13px; color: var(--txt); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-hint { font-size: 11.5px; color: var(--mut); margin-top: 2px; }
 
+  /* ---------- Eventos ---------- */
   .ev-list { display: grid; }
   .ev {
-    display: grid; grid-template-columns: 145px 86px 1fr; gap: 12px; align-items: center;
+    display: grid; grid-template-columns: 145px 66px 86px 1fr; gap: 10px; align-items: center;
     padding: 11px 6px; border-bottom: 1px solid var(--line-soft); font-size: 13px;
   }
   .ev:last-child { border-bottom: none; }
   .ev time { color: var(--mut); font-size: 11.5px; }
-  .ev-tag {
-    text-align: center; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
+  .ev-tag, .ev-src {
+    text-align: center; font-size: 10.5px; font-weight: 700; padding: 3px 7px; border-radius: 6px;
   }
+  .src-bot { background: var(--acc-soft); color: #93c5fd; }
+  .src-bdv { background: var(--cyan-soft); color: #67e8f9; }
+  .src-sistema { background: rgba(148, 163, 184, .14); color: #cbd5e1; }
   .t-compra { background: var(--ok-soft); color: #4ade80; }
   .t-comando { background: var(--acc-soft); color: #60a5fa; }
   .t-dispositivo { background: var(--warn-soft); color: #fbbf24; }
@@ -358,13 +389,13 @@
       align-items: center; padding: 10px 12px; overflow-x: auto; border-right: none;
       border-bottom: 1px solid var(--line-soft);
     }
-    .brand, .sidebar-foot { display: none; }
+    .brand, .sidebar-foot, .nav-sep { display: none; }
     .nav-btn { width: auto; padding: 8px 12px; font-size: 12.5px; }
     .mobile-logout { display: inline-flex; }
     .topbar { padding: 0 14px; }
     .content { padding: 16px 14px 32px; }
     .ev { grid-template-columns: 1fr; gap: 4px; }
-    .ev-tag { width: fit-content; }
+    .ev-tag, .ev-src { width: fit-content; }
     .form-grid { grid-template-columns: 1fr; }
   }
 </style>
@@ -388,7 +419,11 @@
       <div class="brand-name">BDV Auto <small>Host Manager</small></div>
     </div>
 
-    <button class="nav-btn active" data-tab="dispositivos">📱 Dispositivos <span class="nav-count" id="nav-dev-count">0</span></button>
+    <div class="nav-sep">Aplicaciones</div>
+    <button class="nav-btn active" data-tab="bot">🤖 Bot Auto <span class="nav-count" id="nav-bot-count">0</span></button>
+    <button class="nav-btn" data-tab="bdv">🏦 BDV Mod <span class="nav-count" id="nav-bdv-count">0</span></button>
+
+    <div class="nav-sep">Actividad y sistema</div>
     <button class="nav-btn" data-tab="compras">💰 Compras <span class="nav-count" id="nav-cmp-count">0</span></button>
     <button class="nav-btn" data-tab="eventos">🧾 Eventos <span class="nav-count" id="nav-ev-count">0</span></button>
     <button class="nav-btn" data-tab="logs">📜 Logs</button>
@@ -403,7 +438,7 @@
 
   <div class="main">
     <header class="topbar">
-      <h1 id="page-title">Dispositivos</h1>
+      <h1 id="page-title">🤖 Bot Auto</h1>
       <div class="topbar-right">
         <span class="badge b-acc" id="top-apk">OTA: ninguna</span>
         <button class="btn-ghost btn-sm mobile-logout" id="btn-sound-m">🔕</button>
@@ -412,17 +447,18 @@
     </header>
 
     <main class="content">
-      <section id="tab-dispositivos" class="tab-view" style="display:grid;gap:16px">
+      <!-- ==================== TAB: BOT AUTO ==================== -->
+      <section id="tab-bot" class="tab-view" style="display:grid;gap:16px">
         <div class="kpis">
           <div class="kpi">
-            <div class="kpi-label">Dispositivos registrados</div>
-            <div class="kpi-val" id="kpi-total">0</div>
-            <div class="kpi-sub" id="kpi-allowed">0 activos · 0 vencidos</div>
+            <div class="kpi-label">Bots registrados</div>
+            <div class="kpi-val" id="kpi-bot-total">0</div>
+            <div class="kpi-sub" id="kpi-bot-allowed">0 activos · 0 vencidos</div>
           </div>
           <div class="kpi">
-            <div class="kpi-label">Reportando en línea</div>
-            <div class="kpi-val" style="color:var(--ok)" id="kpi-online">0</div>
-            <div class="kpi-sub" id="kpi-running-sub">0 en carrera · 0 sin reporte</div>
+            <div class="kpi-label">Bots en línea</div>
+            <div class="kpi-val" style="color:var(--ok)" id="kpi-bot-online">0</div>
+            <div class="kpi-sub" id="kpi-bot-running">0 en carrera · 0 sin reporte</div>
           </div>
           <div class="kpi clickable" id="kpi-compras-card" title="Ver historial de compras">
             <div class="kpi-label">Compras hoy</div>
@@ -436,11 +472,11 @@
           </div>
         </div>
 
-        <div class="folder-bar" id="folder-bar"></div>
+        <div class="folder-bar" id="bot-folder-bar"></div>
 
         <div class="bulk-bar">
           <div class="bulk-title">
-            <span id="bulk-scope-label">⚡ Acciones masivas</span>
+            <span id="bulk-scope-label">⚡ Acciones masivas (solo Bot Auto)</span>
             <span class="badge b-acc" id="bulk-eligible">0 elegibles en línea</span>
           </div>
           <div class="cmd-group">
@@ -454,29 +490,85 @@
 
         <div class="toolbar">
           <div class="search-wrap">
-            <input type="text" id="dev-search" placeholder="Buscar por alias, nota, modelo o ID…">
+            <input type="text" id="bot-search" placeholder="Buscar bot por alias, nota, modelo o ID…">
           </div>
-          <div class="chips" id="dev-filters">
+          <div class="chips" id="bot-filters">
             <button class="chip active" data-filter="all">Todos</button>
             <button class="chip" data-filter="online">Reportando</button>
             <button class="chip" data-filter="offline">Sin reporte</button>
             <button class="chip" data-filter="expiring">Licencia por vencer / vencida</button>
             <button class="chip" data-filter="revoked">Revocados</button>
           </div>
-          <button class="btn-ghost btn-sm" style="margin-left:auto" id="btn-toggle-help">? Reglas</button>
+          <div class="row" style="margin-left:auto;gap:6px">
+            <div class="view-toggle" data-view-group="bot">
+              <button type="button" class="active" data-vmode="cards" title="Vista de tarjetas">Tarjetas</button>
+              <button type="button" data-vmode="compact" title="Vista compacta">Compacta</button>
+            </div>
+            <button class="btn-ghost btn-sm" id="btn-toggle-help">? Reglas</button>
+          </div>
         </div>
 
         <div class="help-box hidden" id="help-box">
-          <b>Carpetas:</b> organiza clientes por grupo (ej. VIP, Tienda, Emuladores). Si entras a una carpeta, las <b>acciones masivas</b> se aplican solo a los equipos en línea dentro de esa carpeta.<br>
-          <b>Licencias:</b> cuando una fecha de vencimiento expira, el servidor bloquea el dispositivo automáticamente hasta que renueves su fecha en <b>Editar / Licencia</b>.<br>
-          <b>Comandos:</b> <b>START</b> inicia carrera (monto en USD; 0 o vacío usa cálculo automático) · <b>STOP</b> detiene · <b>WAKE</b> despierta pantalla · <b>UPDATE</b> busca actualización OTA.
+          <b>Aislamiento de apps:</b> Bot Auto y BDV Mod operan en fichas separadas incluso si están instaladas en el mismo teléfono.<br>
+          <b>Acciones masivas:</b> se envían únicamente a los <b>Bot Auto</b> permitidos, vigentes y en línea dentro de la carpeta seleccionada (nunca afectan a BDV Mod).<br>
+          <b>Comandos:</b> <b>START</b> inicia carrera (monto USD; 0 o vacío = automático) · <b>STOP</b> detiene · <b>WAKE</b> despierta pantalla · <b>UPDATE</b> busca OTA.
         </div>
 
-        <div id="devices-list" class="dev-list">
+        <div id="bot-list" class="dev-list">
           <div class="empty">Cargando dispositivos…</div>
         </div>
       </section>
 
+      <!-- ==================== TAB: BDV MOD ==================== -->
+      <section id="tab-bdv" class="tab-view hidden" style="display:grid;gap:16px">
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">BDV Mod registrados</div>
+            <div class="kpi-val" style="color:var(--cyan)" id="kpi-bdv-total">0</div>
+            <div class="kpi-sub" id="kpi-bdv-allowed">0 permitidos · 0 vencidos</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Reportando en línea</div>
+            <div class="kpi-val" style="color:var(--ok)" id="kpi-bdv-online">0</div>
+            <div class="kpi-sub" id="kpi-bdv-offline">0 sin reporte</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">App abierta / activa</div>
+            <div class="kpi-val" style="color:var(--warn)" id="kpi-bdv-open">0</div>
+            <div class="kpi-sub">Sesiones activas reportadas</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Bloqueados / revocados</div>
+            <div class="kpi-val" style="color:var(--bad)" id="kpi-bdv-revoked">0</div>
+            <div class="kpi-sub">Control de acceso BDV Mod</div>
+          </div>
+        </div>
+
+        <div class="folder-bar" id="bdv-folder-bar"></div>
+
+        <div class="toolbar">
+          <div class="search-wrap">
+            <input type="text" id="bdv-search" placeholder="Buscar BDV Mod por alias, nota, modelo o ID…">
+          </div>
+          <div class="chips" id="bdv-filters">
+            <button class="chip active" data-filter="all">Todos</button>
+            <button class="chip" data-filter="online">Reportando</button>
+            <button class="chip" data-filter="offline">Sin reporte</button>
+            <button class="chip" data-filter="expiring">Licencia por vencer / vencida</button>
+            <button class="chip" data-filter="revoked">Revocados</button>
+          </div>
+          <div class="view-toggle" data-view-group="bdv" style="margin-left:auto">
+            <button type="button" class="active" data-vmode="cards" title="Vista de tarjetas">Tarjetas</button>
+            <button type="button" data-vmode="compact" title="Vista compacta">Compacta</button>
+          </div>
+        </div>
+
+        <div id="bdv-list" class="dev-list">
+          <div class="empty">Cargando dispositivos BDV Mod…</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: COMPRAS ==================== -->
       <section id="tab-compras" class="tab-view hidden" style="display:grid;gap:16px">
         <div class="kpis">
           <div class="kpi">
@@ -506,7 +598,7 @@
             <select id="cmp-folder-filter"><option value="">Todas las carpetas</option></select>
           </div>
           <div style="min-width:210px;max-width:300px;flex:1">
-            <select id="cmp-dev-filter"><option value="">Todos los dispositivos</option></select>
+            <select id="cmp-dev-filter"><option value="">Todos los bots</option></select>
           </div>
           <div class="chips" id="cmp-status-filters">
             <button class="chip active" data-cmp-filter="all">Todas</button>
@@ -522,16 +614,25 @@
         </div>
       </section>
 
+      <!-- ==================== TAB: EVENTOS ==================== -->
       <section id="tab-eventos" class="tab-view hidden" style="display:grid;gap:16px">
         <div class="toolbar">
-          <div style="min-width:185px;max-width:240px;flex:1">
+          <div class="chips" id="ev-app-filters">
+            <button class="chip active" data-ev-app="all">Todas las apps</button>
+            <button class="chip" data-ev-app="bot">🤖 Bot Auto</button>
+            <button class="chip" data-ev-app="bdv">🏦 BDV Mod</button>
+            <button class="chip" data-ev-app="sistema">⚙️ Sistema</button>
+          </div>
+          <div style="min-width:175px;max-width:225px;flex:1">
             <select id="ev-folder-filter"><option value="">Todas las carpetas</option></select>
           </div>
-          <div style="min-width:205px;max-width:280px;flex:1">
+          <div style="min-width:205px;max-width:270px;flex:1">
             <select id="ev-dev-filter"><option value="">Todos los dispositivos</option></select>
           </div>
+        </div>
+        <div class="toolbar">
           <div class="chips" id="ev-filters">
-            <button class="chip active" data-ev-filter="all">Todos</button>
+            <button class="chip active" data-ev-filter="all">Todos los tipos</button>
             <button class="chip" data-ev-filter="compra">Compras</button>
             <button class="chip" data-ev-filter="comando">Órdenes</button>
             <button class="chip" data-ev-filter="primer-paso">Paso 1</button>
@@ -546,10 +647,11 @@
         </div>
       </section>
 
+      <!-- ==================== TAB: LOGS ==================== -->
       <section id="tab-logs" class="tab-view hidden" style="display:grid;gap:16px">
         <div class="card">
           <div class="toolbar">
-            <div style="min-width:240px;flex:1;max-width:340px">
+            <div style="min-width:250px;flex:1;max-width:380px">
               <select id="log-dev"><option value="">— Selecciona un dispositivo —</option></select>
             </div>
             <div style="min-width:180px;flex:1;max-width:260px">
@@ -562,6 +664,7 @@
         </div>
       </section>
 
+      <!-- ==================== TAB: CONFIG (TASA Y OTA) ==================== -->
       <section id="tab-config" class="tab-view hidden">
         <div class="grid2">
           <div class="card">
@@ -596,7 +699,7 @@
 
           <div class="card">
             <div class="card-title">
-              <span>⬆️ Actualización OTA de la app</span>
+              <span>⬆️ Actualización OTA (Bot Auto)</span>
               <span class="badge b-mut" id="cfg-apk-status">Sin APK</span>
             </div>
             <p class="card-desc" id="cfg-apk-meta">No hay ninguna APK publicada actualmente.</p>
@@ -643,7 +746,7 @@
     <div class="card-title" id="folder-modal-title">📁 Nueva carpeta</div>
     <div>
       <label class="fld" for="folder-name">Nombre de la carpeta</label>
-      <input type="text" id="folder-name" maxlength="40" placeholder="Ej: Clientes VIP, Tienda, Emuladores…">
+      <input type="text" id="folder-name" maxlength="40" placeholder="Ej: Clientes VIP, Raga, Emuladores…">
     </div>
     <div>
       <label class="fld">Color de etiqueta</label>
@@ -744,13 +847,18 @@
 const API = '';
 let token = localStorage.getItem('bdv_token') || '';
 let soundEnabled = localStorage.getItem('bdv_sound') === '1';
-let activeTab = 'dispositivos';
-let selectedFolder = '';
-let devFilter = 'all';
-let devSearch = '';
+let viewMode = localStorage.getItem('bdv_view_mode') === 'compact' ? 'compact' : 'cards';
+let activeTab = 'bot';
+
+const appFilters = {
+  bot: { folder: '', filter: 'all', search: '' },
+  bdv: { folder: '', filter: 'all', search: '' }
+};
+
 let cmpFilter = 'all';
 let cmpFolderFilter = '';
 let cmpDevFilter = '';
+let evAppFilter = 'all';
 let evFilter = 'all';
 let evFolderFilter = '';
 let evDevFilter = '';
@@ -773,11 +881,12 @@ let selectedFolderColor = 'blue';
 const montosGuardados = {};
 
 const TAB_TITLES = {
-  dispositivos: 'Dispositivos',
-  compras: 'Compras y estadísticas',
-  eventos: 'Eventos recientes',
-  logs: 'Logs del dispositivo',
-  config: 'Tasa BCV y Actualizaciones OTA'
+  bot: '🤖 Bot Auto',
+  bdv: '🏦 BDV Mod',
+  compras: '💰 Compras y estadísticas',
+  eventos: '🧾 Eventos recientes',
+  logs: '📜 Logs del dispositivo',
+  config: '⚙️ Tasa BCV y Actualizaciones OTA'
 };
 
 const BCV_LABELS = {
@@ -848,6 +957,21 @@ function toggleSonido() {
   }
 }
 
+function aplicarModoVista(mode) {
+  viewMode = mode === 'compact' ? 'compact' : 'cards';
+  localStorage.setItem('bdv_view_mode', viewMode);
+  document.querySelectorAll('.view-toggle button').forEach(b => {
+    b.classList.toggle('active', b.dataset.vmode === viewMode);
+  });
+  document.getElementById('bot-list').classList.toggle('compact', viewMode === 'compact');
+  document.getElementById('bdv-list').classList.toggle('compact', viewMode === 'compact');
+  if (lastState) {
+    const all = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+    pintarListaApp('bot', all.filter(d => d.appType !== 'bdv'), lastState.folders || []);
+    pintarListaApp('bdv', all.filter(d => d.appType === 'bdv'), lastState.folders || []);
+  }
+}
+
 function hace(ms) {
   if (!ms) return 'nunca';
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -856,9 +980,15 @@ function hace(ms) {
   return 'hace ' + Math.floor(s / 3600) + ' h';
 }
 
-function etiquetaDispositivo(d) {
+function idCorto(d) {
+  return (d && (d.androidId || d.rawDeviceId || d.id)) || '';
+}
+
+function etiquetaDispositivo(d, conApp = false) {
   if (!d) return '';
-  return d.alias ? `${d.alias} · ${d.modelo || d.id}` : (d.modelo || d.id);
+  const base = d.alias ? `${d.alias} · ${d.modelo || idCorto(d)}` : (d.modelo || idCorto(d));
+  if (!conApp) return base;
+  return `${d.appType === 'bdv' ? '[BDV] ' : '[BOT] '}${base}`;
 }
 
 function folderMap(folders) {
@@ -913,7 +1043,10 @@ function switchTab(tab) {
     el.classList.toggle('hidden', el.id !== 'tab-' + tab);
   });
   document.querySelectorAll('.nav-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.tab === tab);
+    b.classList.remove('active', 'active-bdv');
+    if (b.dataset.tab === tab) {
+      b.classList.add(tab === 'bdv' ? 'active-bdv' : 'active');
+    }
   });
   if (tab === 'logs' && logDevActual) cargarLogs();
 }
@@ -945,6 +1078,7 @@ function logout() {
 
 function iniciar() {
   actualizarBotonSonido();
+  aplicarModoVista(viewMode);
   document.getElementById('login').classList.add('hidden');
   document.getElementById('panel').classList.remove('hidden');
   refrescar();
@@ -967,7 +1101,8 @@ function revisarAlertas(s) {
     if (!knownDeviceIds.has(d.id)) {
       knownDeviceIds.add(d.id);
       playBeep('device');
-      toast(`Nuevo dispositivo: ${d.modelo || d.id}`, 'info');
+      const tag = d.appType === 'bdv' ? 'BDV Mod' : 'Bot Auto';
+      toast(`Nuevo ${tag}: ${d.modelo || idCorto(d)}`, 'info');
     }
   }
 
@@ -995,13 +1130,31 @@ async function refrescar() {
   } catch (_) {}
 }
 
-function rellenarSelectDispositivos(selectId, devs, placeholder, currentVal) {
+function rellenarSelectDispositivos(selectId, devs, placeholder, currentVal, conApp = false) {
   const sel = document.getElementById(selectId);
-  const sig = JSON.stringify(devs.map(d => [d.id, d.alias || '', d.modelo || '']));
+  const sig = JSON.stringify([placeholder, conApp, devs.map(d => [d.id, d.alias || '', d.modelo || '', d.appType || 'bot'])]);
   if (sel.dataset.filled === sig) return;
   sel.dataset.filled = sig;
-  sel.innerHTML = `<option value="">${esc(placeholder)}</option>` +
-    devs.map(d => `<option value="${esc(d.id)}">${esc(etiquetaDispositivo(d))}</option>`).join('');
+
+  if (!conApp) {
+    sel.innerHTML = `<option value="">${esc(placeholder)}</option>` +
+      devs.map(d => `<option value="${esc(d.id)}">${esc(etiquetaDispositivo(d, false))}</option>`).join('');
+  } else {
+    const bots = devs.filter(d => d.appType !== 'bdv');
+    const bdvs = devs.filter(d => d.appType === 'bdv');
+    let html = `<option value="">${esc(placeholder)}</option>`;
+    if (bots.length) {
+      html += '<optgroup label="🤖 Bot Auto">' +
+        bots.map(d => `<option value="${esc(d.id)}">${esc(etiquetaDispositivo(d, false))}</option>`).join('') +
+        '</optgroup>';
+    }
+    if (bdvs.length) {
+      html += '<optgroup label="🏦 BDV Mod">' +
+        bdvs.map(d => `<option value="${esc(d.id)}">${esc(etiquetaDispositivo(d, false))}</option>`).join('') +
+        '</optgroup>';
+    }
+    sel.innerHTML = html;
+  }
   if (currentVal && devs.some(d => d.id === currentVal)) sel.value = currentVal;
 }
 
@@ -1021,10 +1174,11 @@ function rellenarSelectCarpetas(selectId, folders, placeholder, currentVal, incl
   }
 }
 
-function pintarBarraCarpetas(folders, devs) {
+function pintarBarraCarpetas(app, folders, devs) {
   const fMap = folderMap(folders);
-  if (selectedFolder && selectedFolder !== '__none__' && !fMap[selectedFolder]) {
-    selectedFolder = '';
+  const st = appFilters[app];
+  if (st.folder && st.folder !== '__none__' && !fMap[st.folder]) {
+    st.folder = '';
   }
 
   const countByFolder = {};
@@ -1037,14 +1191,14 @@ function pintarBarraCarpetas(folders, devs) {
     }
   }
 
-  const bar = document.getElementById('folder-bar');
+  const bar = document.getElementById(app + '-folder-bar');
   let html = '<span class="folder-bar-label">📁 Carpetas:</span>';
-  html += `<button type="button" class="folder-pill ${selectedFolder === '' ? 'active' : ''}" data-folder-select="">
+  html += `<button type="button" class="folder-pill ${st.folder === '' ? 'active' : ''}" data-folder-select="">
     Todas <span class="f-cnt">${devs.length}</span>
   </button>`;
 
   for (const f of folders) {
-    const isAct = selectedFolder === f.id;
+    const isAct = st.folder === f.id;
     const cnt = countByFolder[f.id] || 0;
     html += `<div class="folder-pill fc-${esc(f.color || 'blue')} ${isAct ? 'active' : ''}" data-folder-select="${esc(f.id)}">
       <span class="f-dot"></span>
@@ -1054,48 +1208,66 @@ function pintarBarraCarpetas(folders, devs) {
     </div>`;
   }
 
-  html += `<button type="button" class="folder-pill fc-slate ${selectedFolder === '__none__' ? 'active' : ''}" data-folder-select="__none__">
+  html += `<button type="button" class="folder-pill fc-slate ${st.folder === '__none__' ? 'active' : ''}" data-folder-select="__none__">
     Sin carpeta <span class="f-cnt">${sinCarpeta}</span>
   </button>`;
 
-  html += `<button type="button" class="btn-ghost btn-sm" style="margin-left:auto" id="btn-new-folder">+ Nueva carpeta</button>`;
+  html += `<button type="button" class="btn-ghost btn-sm" style="margin-left:auto" data-new-folder="1">+ Nueva carpeta</button>`;
   bar.innerHTML = html;
 
-  const devsEnScope = devs.filter(d => coincideCarpeta(d.folderId || '', selectedFolder));
-  const eligibleBulk = devsEnScope.filter(d => d.effectiveAllowed && d.reportando).length;
-  const scopeLabel = selectedFolder === '__none__'
-    ? '⚡ Acciones masivas · Sin carpeta'
-    : (selectedFolder && fMap[selectedFolder] ? `⚡ Acciones masivas · 📁 ${fMap[selectedFolder].name}` : '⚡ Acciones masivas · Todos');
-  document.getElementById('bulk-scope-label').textContent = scopeLabel;
-  document.getElementById('bulk-eligible').textContent = `${eligibleBulk} elegibles en línea`;
+  if (app === 'bot') {
+    const devsEnScope = devs.filter(d => coincideCarpeta(d.folderId || '', st.folder));
+    const eligibleBulk = devsEnScope.filter(d => d.effectiveAllowed && d.reportando).length;
+    const scopeLabel = st.folder === '__none__'
+      ? '⚡ Acciones masivas (Bot) · Sin carpeta'
+      : (st.folder && fMap[st.folder] ? `⚡ Acciones masivas (Bot) · 📁 ${fMap[st.folder].name}` : '⚡ Acciones masivas (solo Bot Auto)');
+    document.getElementById('bulk-scope-label').textContent = scopeLabel;
+    document.getElementById('bulk-eligible').textContent = `${eligibleBulk} elegibles en línea`;
+  }
 }
 
 function pintar(s) {
-  const devs = Object.values(s.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+  const allDevs = Object.values(s.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+  const botDevs = allDevs.filter(d => d.appType !== 'bdv');
+  const bdvDevs = allDevs.filter(d => d.appType === 'bdv');
   const folders = s.folders || [];
   const compras = s.compras || [];
   const cStats = s.compraStats || { ok: 0, fail: 0, totalUsd: 0 };
 
-  const online = devs.filter(d => d.reportando).length;
-  const expired = devs.filter(d => d.expired).length;
-  const effectiveOk = devs.filter(d => d.effectiveAllowed).length;
-  const running = devs.filter(d => d.lastStatus && d.lastStatus.running).length;
+  const botOnline = botDevs.filter(d => d.reportando).length;
+  const botExpired = botDevs.filter(d => d.expired).length;
+  const botActive = botDevs.filter(d => d.effectiveAllowed).length;
+  const botRunning = botDevs.filter(d => d.lastStatus && d.lastStatus.running).length;
+
+  const bdvOnline = bdvDevs.filter(d => d.reportando).length;
+  const bdvExpired = bdvDevs.filter(d => d.expired).length;
+  const bdvActive = bdvDevs.filter(d => d.effectiveAllowed).length;
+  const bdvOpen = bdvDevs.filter(d => d.reportando && d.lastStatus && d.lastStatus.running).length;
+  const bdvRevoked = bdvDevs.filter(d => !d.allowed || d.expired).length;
 
   const comprasHoy = compras.filter(c => esHoy(c.ts));
   const hoyOk = comprasHoy.filter(c => c.ok);
   const hoyFail = comprasHoy.filter(c => !c.ok);
   const hoyUsd = hoyOk.reduce((acc, c) => acc + (Number(c.monto) || 0), 0);
 
-  document.getElementById('nav-dev-count').textContent = devs.length;
+  document.getElementById('nav-bot-count').textContent = botDevs.length;
+  document.getElementById('nav-bdv-count').textContent = bdvDevs.length;
   document.getElementById('nav-cmp-count').textContent = compras.length;
   document.getElementById('nav-ev-count').textContent = (s.eventos || []).length;
 
-  document.getElementById('kpi-total').textContent = devs.length;
-  document.getElementById('kpi-allowed').textContent = `${effectiveOk} activos · ${expired} vencidos`;
-  document.getElementById('kpi-online').textContent = online;
-  document.getElementById('kpi-running-sub').textContent = `${running} en carrera · ${devs.length - online} sin reporte`;
+  document.getElementById('kpi-bot-total').textContent = botDevs.length;
+  document.getElementById('kpi-bot-allowed').textContent = `${botActive} activos · ${botExpired} vencidos`;
+  document.getElementById('kpi-bot-online').textContent = botOnline;
+  document.getElementById('kpi-bot-running').textContent = `${botRunning} en carrera · ${botDevs.length - botOnline} sin reporte`;
   document.getElementById('kpi-today-usd').textContent = fmtUsd(hoyUsd);
   document.getElementById('kpi-today-count').textContent = `${hoyOk.length} exitosas hoy →`;
+
+  document.getElementById('kpi-bdv-total').textContent = bdvDevs.length;
+  document.getElementById('kpi-bdv-allowed').textContent = `${bdvActive} permitidos · ${bdvExpired} vencidos`;
+  document.getElementById('kpi-bdv-online').textContent = bdvOnline;
+  document.getElementById('kpi-bdv-offline').textContent = `${bdvDevs.length - bdvOnline} sin reporte`;
+  document.getElementById('kpi-bdv-open').textContent = bdvOpen;
+  document.getElementById('kpi-bdv-revoked').textContent = bdvRevoked;
 
   document.getElementById('cmp-today-ok').textContent = hoyOk.length;
   document.getElementById('cmp-today-fail').textContent = `${hoyFail.length} fallidas hoy`;
@@ -1137,43 +1309,49 @@ function pintar(s) {
     ? `Publicada: ${s.apk.filename} · v${s.apk.versionName || s.apk.versionCode} (${(s.apk.size / 1024).toFixed(0)} KB) · ${hace(s.apk.uploadedAt)}`
     : 'No hay ninguna APK publicada actualmente.';
 
-  rellenarSelectDispositivos('log-dev', devs, '— Selecciona un dispositivo —', logDevActual);
-  rellenarSelectDispositivos('cmp-dev-filter', devs, 'Todos los dispositivos', cmpDevFilter);
-  rellenarSelectDispositivos('ev-dev-filter', devs, 'Todos los dispositivos', evDevFilter);
+  rellenarSelectDispositivos('log-dev', allDevs, '— Selecciona un dispositivo —', logDevActual, true);
+  rellenarSelectDispositivos('cmp-dev-filter', botDevs, 'Todos los bots', cmpDevFilter, false);
+  rellenarSelectDispositivos('ev-dev-filter', allDevs, 'Todos los dispositivos', evDevFilter, true);
   rellenarSelectCarpetas('cmp-folder-filter', folders, 'Todas las carpetas', cmpFolderFilter, true);
   rellenarSelectCarpetas('ev-folder-filter', folders, 'Todas las carpetas', evFolderFilter, true);
 
-  pintarBarraCarpetas(folders, devs);
-  pintarDispositivos(devs, folders);
+  pintarBarraCarpetas('bot', folders, botDevs);
+  pintarBarraCarpetas('bdv', folders, bdvDevs);
+  pintarListaApp('bot', botDevs, folders);
+  pintarListaApp('bdv', bdvDevs, folders);
   pintarCompras(compras, s.devices || {}, folders);
   pintarEventos(s.eventos || [], s.devices || {});
 }
 
-function pintarDispositivos(devs, folders) {
-  const listEl = document.getElementById('devices-list');
+function pintarListaApp(app, devs, folders) {
+  const listEl = document.getElementById(app + '-list');
   const active = document.activeElement;
-  if (active && active.matches && active.matches('select[data-quick-folder]')) return;
-  const focusedId = (active && active.matches && active.matches('input[data-monto-id]')) ? active.dataset.montoId : null;
+  if (active && listEl.contains(active) && active.matches('select[data-quick-folder]')) return;
+  const focusedId = (active && listEl.contains(active) && active.matches('input[data-monto-id]')) ? active.dataset.montoId : null;
 
   const fMap = folderMap(folders);
-  const q = devSearch.trim().toLowerCase();
+  const stF = appFilters[app];
+  const q = stF.search.trim().toLowerCase();
+
   const filtrados = devs.filter(d => {
-    if (!coincideCarpeta(d.folderId || '', selectedFolder)) return false;
+    if (!coincideCarpeta(d.folderId || '', stF.folder)) return false;
     const lic = infoLicencia(d.expiresAt);
-    if (devFilter === 'online' && !d.reportando) return false;
-    if (devFilter === 'offline' && d.reportando) return false;
-    if (devFilter === 'revoked' && d.allowed) return false;
-    if (devFilter === 'expiring' && !lic.expired && !lic.soon) return false;
+    if (stF.filter === 'online' && !d.reportando) return false;
+    if (stF.filter === 'offline' && d.reportando) return false;
+    if (stF.filter === 'revoked' && d.allowed) return false;
+    if (stF.filter === 'expiring' && !lic.expired && !lic.soon) return false;
     if (q) {
       const fName = d.folderId && fMap[d.folderId] ? fMap[d.folderId].name : '';
-      const hay = `${d.alias || ''} ${d.notes || ''} ${d.modelo || ''} ${d.androidId || ''} ${d.id || ''} ${fName}`.toLowerCase();
+      const hay = `${d.alias || ''} ${d.notes || ''} ${d.modelo || ''} ${idCorto(d)} ${d.appVersion || ''} ${fName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
   if (!devs.length) {
-    listEl.innerHTML = '<div class="empty">Aún no hay dispositivos conectados. Abre la APK apuntando a este host y aparecerá aquí automáticamente.</div>';
+    listEl.innerHTML = app === 'bdv'
+      ? '<div class="empty">Aún no hay dispositivos reportando desde BDV Mod.</div>'
+      : '<div class="empty">Aún no hay bots conectados. Abre la APK apuntando a este host y aparecerá aquí automáticamente.</div>';
     return;
   }
   if (!filtrados.length) {
@@ -1184,74 +1362,176 @@ function pintarDispositivos(devs, folders) {
   const folderOptsBase = '<option value="">📁 Sin carpeta</option>' +
     folders.map(f => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('');
 
-  listEl.innerHTML = filtrados.map(d => {
-    const st = d.lastStatus || {};
-    const stats = d.stats || { ok: 0, fail: 0, totalUsd: 0 };
-    const running = !!st.running;
-    const reportando = !!d.reportando;
-    const modelo = d.modelo || d.id;
-    const lic = infoLicencia(d.expiresAt);
-    const fObj = d.folderId ? fMap[d.folderId] : null;
-    const valMonto = montosGuardados[d.id] ?? '';
-    const resumenCompras = `${stats.ok || 0} ok · ${stats.fail || 0} fallos (${fmtUsd(stats.totalUsd || 0)})`;
-    const curFid = fObj ? fObj.id : '';
-    const optsHtml = folderOptsBase.replace(`value="${esc(curFid)}"`, `value="${esc(curFid)}" selected`);
-
-    return `<article class="dev-card">
-      <div class="dev-head">
-        <div>
-          <div class="dev-title">
-            <span>${esc(d.alias || modelo)}</span>
-            ${d.alias ? `<span class="dev-model-tag">(${esc(modelo)})</span>` : ''}
-            ${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : ''}
-          </div>
-          <div class="dev-meta">ID: ${esc(d.androidId || d.id)} · App v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · Último reporte ${hace(d.lastSeen)}${d.lastCommandAt ? ' · Última orden ' + hace(d.lastCommandAt) : ''}</div>
-        </div>
-        <div class="badges">
-          <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
-          <span class="badge ${lic.cls}">${esc(lic.txt)}</span>
-          <span class="badge ${reportando ? 'b-acc' : 'b-bad'}">${reportando ? '● Reportando' : '● Sin reporte ≥3 min'}</span>
-          <span class="badge ${running ? 'b-warn' : 'b-mut'}">${running ? '▶ En carrera' : 'Inactiva'}</span>
-        </div>
-      </div>
-
-      ${d.notes ? `<div class="dev-notes">📝 ${esc(d.notes)}</div>` : ''}
-      ${lic.expired ? '<div class="dev-alert">⛔ Licencia vencida: el servidor está bloqueando automáticamente este equipo hasta renovar su fecha.</div>' : ''}
-      ${!reportando ? '<div class="dev-alert">Funciones desactivadas automáticamente por falta de reporte en los últimos 3 minutos.</div>' : ''}
-      ${d.reason ? `<div class="dev-alert">Motivo de bloqueo: ${esc(d.reason)}</div>` : ''}
-      ${d.pendingCommand ? `<div class="dev-pending">⏳ Orden pendiente en cola: <b>${esc(d.pendingCommand.command)}</b>${d.pendingCommand.monto ? ' (' + esc(d.pendingCommand.monto) + ' USD)' : ''}</div>` : ''}
-
-      <div class="dev-stats">
-        <div><div class="stat-k">Pantalla</div><div class="stat-v">${esc(st.screen || '—')}</div></div>
-        <div><div class="stat-k">Monto reportado</div><div class="stat-v">${st.monto ? esc(st.monto) + ' USD' : '—'}</div></div>
-        <div><div class="stat-k">Detalles</div><div class="stat-v">${esc(st.details || '—')}</div></div>
-        <div><div class="stat-k">Compras acumuladas</div><div class="stat-v">${esc(resumenCompras)}</div></div>
-      </div>
-
-      <div class="dev-actions">
-        <div class="cmd-group">
-          <input class="monto-input" type="number" data-monto-id="${esc(d.id)}" value="${esc(valMonto)}" step="1" min="0" max="500" placeholder="USD (0=auto)">
-          <button class="btn-ok btn-sm" data-action="START" data-id="${esc(d.id)}">▶ START</button>
-          <button class="btn-bad btn-sm" data-action="STOP" data-id="${esc(d.id)}">⏹ STOP</button>
-          <button class="btn-primary btn-sm" data-action="WAKE" data-id="${esc(d.id)}">💡 WAKE</button>
-          <button class="btn-warn btn-sm" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
-        </div>
-        <div class="cmd-group">
-          ${folders.length ? `<select class="quick-folder" data-quick-folder="${esc(d.id)}" title="Mover a carpeta">${optsHtml}</select>` : ''}
-          <button class="btn-ghost btn-sm" data-action="EDIT" data-id="${esc(d.id)}">✏️ Editar / Licencia</button>
-          <button class="btn-ghost btn-sm" data-action="LOGS" data-id="${esc(d.id)}">📜 Logs</button>
-          <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-sm" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
-          <button class="btn-danger-ghost btn-sm" data-action="DELETE" data-id="${esc(d.id)}" title="Eliminar dispositivo">🗑️</button>
-        </div>
-      </div>
-    </article>`;
-  }).join('');
+  if (viewMode === 'compact') {
+    listEl.innerHTML = filtrados.map(d => renderCompactRow(app, d, fMap)).join('');
+  } else {
+    listEl.innerHTML = filtrados.map(d => app === 'bdv'
+      ? renderBdvCard(d, fMap, folders, folderOptsBase)
+      : renderBotCard(d, fMap, folders, folderOptsBase)
+    ).join('');
+  }
 
   if (focusedId !== null) {
     for (const inp of listEl.querySelectorAll('input[data-monto-id]')) {
       if (inp.dataset.montoId === focusedId) { inp.focus(); break; }
     }
   }
+}
+
+function renderBotCard(d, fMap, folders, folderOptsBase) {
+  const st = d.lastStatus || {};
+  const stats = d.stats || { ok: 0, fail: 0, totalUsd: 0 };
+  const running = !!st.running;
+  const reportando = !!d.reportando;
+  const modelo = d.modelo || idCorto(d);
+  const lic = infoLicencia(d.expiresAt);
+  const fObj = d.folderId ? fMap[d.folderId] : null;
+  const valMonto = montosGuardados[d.id] ?? '';
+  const resumenCompras = `${stats.ok || 0} ok · ${stats.fail || 0} fallos (${fmtUsd(stats.totalUsd || 0)})`;
+  const curFid = fObj ? fObj.id : '';
+  const optsHtml = folderOptsBase.replace(`value="${esc(curFid)}"`, `value="${esc(curFid)}" selected`);
+
+  return `<article class="dev-card bot-card">
+    <div class="dev-head">
+      <div>
+        <div class="dev-title">
+          <span>${esc(d.alias || modelo)}</span>
+          ${d.alias ? `<span class="dev-model-tag">(${esc(modelo)})</span>` : ''}
+          ${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : ''}
+        </div>
+        <div class="dev-meta">ID: ${esc(idCorto(d))} · App v${esc(d.appVersion || '?')} (${esc(d.appVersionCode || '?')}) · Último reporte ${hace(d.lastSeen)}${d.lastCommandAt ? ' · Última orden ' + hace(d.lastCommandAt) : ''}</div>
+      </div>
+      <div class="badges">
+        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+        <span class="badge ${lic.cls}">${esc(lic.txt)}</span>
+        <span class="badge ${reportando ? 'b-acc' : 'b-bad'}">${reportando ? '● Reportando' : '● Sin reporte ≥3 min'}</span>
+        <span class="badge ${running ? 'b-warn' : 'b-mut'}">${running ? '▶ En carrera' : 'Inactiva'}</span>
+      </div>
+    </div>
+
+    ${d.notes ? `<div class="dev-notes">📝 ${esc(d.notes)}</div>` : ''}
+    ${lic.expired ? '<div class="dev-alert">⛔ Licencia vencida: el servidor está bloqueando automáticamente este equipo hasta renovar su fecha.</div>' : ''}
+    ${!reportando ? '<div class="dev-alert">Funciones desactivadas automáticamente por falta de reporte en los últimos 3 minutos.</div>' : ''}
+    ${d.reason ? `<div class="dev-alert">Motivo de bloqueo: ${esc(d.reason)}</div>` : ''}
+    ${d.pendingCommand ? `<div class="dev-pending">⏳ Orden pendiente en cola: <b>${esc(d.pendingCommand.command)}</b>${d.pendingCommand.monto ? ' (' + esc(d.pendingCommand.monto) + ' USD)' : ''}</div>` : ''}
+
+    <div class="dev-stats">
+      <div><div class="stat-k">Pantalla</div><div class="stat-v">${esc(st.screen || '—')}</div></div>
+      <div><div class="stat-k">Monto reportado</div><div class="stat-v">${st.monto ? esc(st.monto) + ' USD' : '—'}</div></div>
+      <div><div class="stat-k">Detalles</div><div class="stat-v">${esc(st.details || '—')}</div></div>
+      <div><div class="stat-k">Compras acumuladas</div><div class="stat-v">${esc(resumenCompras)}</div></div>
+    </div>
+
+    <div class="dev-actions">
+      <div class="cmd-group">
+        <input class="monto-input" type="number" data-monto-id="${esc(d.id)}" value="${esc(valMonto)}" step="1" min="0" max="500" placeholder="USD (0=auto)">
+        <button class="btn-ok btn-sm" data-action="START" data-id="${esc(d.id)}">▶ START</button>
+        <button class="btn-bad btn-sm" data-action="STOP" data-id="${esc(d.id)}">⏹ STOP</button>
+        <button class="btn-primary btn-sm" data-action="WAKE" data-id="${esc(d.id)}">💡 WAKE</button>
+        <button class="btn-warn btn-sm" data-action="UPDATE" data-id="${esc(d.id)}">⬆ UPDATE</button>
+      </div>
+      <div class="cmd-group">
+        ${folders.length ? `<select class="quick-folder" data-quick-folder="${esc(d.id)}" title="Mover a carpeta">${optsHtml}</select>` : ''}
+        <button class="btn-ghost btn-sm" data-action="EDIT" data-id="${esc(d.id)}">✏️ Editar / Licencia</button>
+        <button class="btn-ghost btn-sm" data-action="LOGS" data-id="${esc(d.id)}">📜 Logs</button>
+        <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-sm" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
+        <button class="btn-danger-ghost btn-sm" data-action="DELETE" data-id="${esc(d.id)}" title="Eliminar dispositivo">🗑️</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderBdvCard(d, fMap, folders, folderOptsBase) {
+  const st = d.lastStatus || {};
+  const reportando = !!d.reportando;
+  const activa = reportando && !!st.running;
+  const modelo = d.modelo || idCorto(d);
+  const lic = infoLicencia(d.expiresAt);
+  const fObj = d.folderId ? fMap[d.folderId] : null;
+  const curFid = fObj ? fObj.id : '';
+  const optsHtml = folderOptsBase.replace(`value="${esc(curFid)}"`, `value="${esc(curFid)}" selected`);
+
+  return `<article class="dev-card bdv-card">
+    <div class="dev-head">
+      <div>
+        <div class="dev-title">
+          <span>${esc(d.alias || modelo)}</span>
+          ${d.alias ? `<span class="dev-model-tag">(${esc(modelo)})</span>` : ''}
+          ${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : ''}
+        </div>
+        <div class="dev-meta">ID: ${esc(idCorto(d))} · ${esc(d.appVersion || 'BDV Mod')} (${esc(d.appVersionCode || '?')}) · Último reporte ${hace(d.lastSeen)}</div>
+      </div>
+      <div class="badges">
+        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'PERMITIDO' : 'REVOCADO'}</span>
+        <span class="badge ${lic.cls}">${esc(lic.txt)}</span>
+        <span class="badge ${reportando ? 'b-cyan' : 'b-bad'}">${reportando ? '● En línea' : '● Sin reporte ≥3 min'}</span>
+        ${activa ? '<span class="badge b-warn">🏦 App abierta</span>' : ''}
+      </div>
+    </div>
+
+    ${d.notes ? `<div class="dev-notes">📝 ${esc(d.notes)}</div>` : ''}
+    ${lic.expired ? '<div class="dev-alert">⛔ Licencia vencida: acceso bloqueado automáticamente hasta renovar su fecha.</div>' : ''}
+    ${d.reason ? `<div class="dev-alert">Motivo de bloqueo: ${esc(d.reason)}</div>` : ''}
+
+    <div class="dev-stats">
+      <div><div class="stat-k">Estado / Pantalla</div><div class="stat-v">${esc(st.screen || '—')}</div></div>
+      <div><div class="stat-k">Detalles / Huella</div><div class="stat-v">${esc(st.details || '—')}</div></div>
+      <div><div class="stat-k">Última actividad</div><div class="stat-v">${hace(d.lastSeen)}</div></div>
+    </div>
+
+    <div class="dev-actions">
+      <div class="cmd-group">
+        ${folders.length ? `<select class="quick-folder" data-quick-folder="${esc(d.id)}" title="Mover a carpeta">${optsHtml}</select>` : ''}
+        <button class="btn-ghost btn-sm" data-action="EDIT" data-id="${esc(d.id)}">✏️ Editar / Licencia</button>
+        <button class="btn-ghost btn-sm" data-action="LOGS" data-id="${esc(d.id)}">📜 Logs</button>
+      </div>
+      <div class="cmd-group">
+        <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-sm" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar acceso' : 'Permitir acceso'}</button>
+        <button class="btn-danger-ghost btn-sm" data-action="DELETE" data-id="${esc(d.id)}" title="Eliminar dispositivo">🗑️</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderCompactRow(app, d, fMap) {
+  const st = d.lastStatus || {};
+  const reportando = !!d.reportando;
+  const modelo = d.modelo || idCorto(d);
+  const lic = infoLicencia(d.expiresAt);
+  const fObj = d.folderId ? fMap[d.folderId] : null;
+  const isBdv = app === 'bdv';
+  const extraSub = isBdv
+    ? `${esc(st.screen || '—')} · ${esc(st.details || '—')}`
+    : `${esc(st.screen || '—')}${st.monto ? ' · ' + esc(st.monto) + ' USD' : ''} · ${esc((d.stats && d.stats.ok) || 0)} ok`;
+
+  return `<div class="dev-row ${isBdv ? 'bdv-card' : 'bot-card'}">
+    <div class="dev-row-info">
+      <div class="dev-row-title">
+        <span>${esc(d.alias || modelo)}</span>
+        ${fObj ? `<span class="folder-badge fc-${esc(fObj.color || 'blue')}"><span class="f-dot"></span>${esc(fObj.name)}</span>` : ''}
+        <span class="badge ${d.allowed ? 'b-ok' : 'b-bad'}">${d.allowed ? 'OK' : 'REV'}</span>
+        <span class="badge ${reportando ? (isBdv ? 'b-cyan' : 'b-acc') : 'b-bad'}">${reportando ? '● On' : '● Off'}</span>
+        ${!isBdv && st.running ? '<span class="badge b-warn">▶ Carrera</span>' : ''}
+        ${lic.expired || lic.soon ? `<span class="badge ${lic.cls}">${esc(lic.txt)}</span>` : ''}
+      </div>
+      <div class="dev-row-sub">
+        <span>ID: ${esc(idCorto(d))}</span>
+        <span>· ${hace(d.lastSeen)}</span>
+        <span>· ${extraSub}</span>
+      </div>
+    </div>
+    <div class="dev-row-right">
+      ${!isBdv ? `
+        <button class="btn-ok btn-xs" data-action="START" data-id="${esc(d.id)}" title="Iniciar">▶</button>
+        <button class="btn-bad btn-xs" data-action="STOP" data-id="${esc(d.id)}" title="Detener">⏹</button>
+        <button class="btn-primary btn-xs" data-action="WAKE" data-id="${esc(d.id)}" title="Despertar">💡</button>
+      ` : ''}
+      <button class="btn-ghost btn-xs" data-action="EDIT" data-id="${esc(d.id)}" title="Editar / Licencia">✏️</button>
+      <button class="btn-ghost btn-xs" data-action="LOGS" data-id="${esc(d.id)}" title="Logs">📜</button>
+      <button class="${d.allowed ? 'btn-danger-ghost' : 'btn-ok'} btn-xs" data-action="toggle-allow" data-id="${esc(d.id)}" data-model="${esc(d.alias || modelo)}" data-next-allowed="${d.allowed ? '0' : '1'}">${d.allowed ? 'Revocar' : 'Permitir'}</button>
+      <button class="btn-danger-ghost btn-xs" data-action="DELETE" data-id="${esc(d.id)}" title="Eliminar">🗑️</button>
+    </div>
+  </div>`;
 }
 
 function pintarCompras(compras, devicesMap, folders) {
@@ -1279,7 +1559,7 @@ function pintarCompras(compras, devicesMap, folders) {
     <tbody>
       ${filtradas.map(c => {
         const d = devicesMap[c.deviceId];
-        const label = d ? (d.alias || d.modelo || d.id) : (c.alias || c.modelo || c.deviceId);
+        const label = d ? (d.alias || d.modelo || idCorto(d)) : (c.alias || c.modelo || c.deviceId);
         const fid = d ? (d.folderId || '') : (c.folderId || '');
         const fObj = fid ? fMap[fid] : null;
         return `<tr>
@@ -1298,7 +1578,7 @@ function pintarCompras(compras, devicesMap, folders) {
 
 function descEvento(e, devicesMap) {
   const d = devicesMap && devicesMap[e.deviceId];
-  const who = d ? (d.alias || d.modelo || e.deviceId) : (e.deviceId || 'Servidor');
+  const who = d ? (d.alias || d.modelo || idCorto(d)) : (e.deviceId || 'Servidor');
   if (e.tipo === 'compra') return `${who}: ${e.data.status || ''} ${e.data.monto ? e.data.monto + ' USD' : ''} ${e.data.tasa ? '@ ' + e.data.tasa : ''} ${e.data.operacion || ''} ${e.data.detalles || ''}`.trim();
   if (e.tipo === 'comando') return `${who}: ${e.data.command} ${e.data.monto ? e.data.monto + ' USD' : ''} — ${e.data.info}`;
   return `${who}: ${e.data.info || JSON.stringify(e.data)}`;
@@ -1306,7 +1586,11 @@ function descEvento(e, devicesMap) {
 
 function pintarEventos(eventos, devicesMap) {
   const mapTipo = { compra: 'COMPRA', comando: 'ORDEN', dispositivo: 'EQUIPO', 'primer-paso': 'PASO 1', sistema: 'SISTEMA' };
+  const mapSrc = { bot: 'BOT', bdv: 'BDV', sistema: 'SIS' };
+
   const filtrados = eventos.filter(e => {
+    const src = e.appType || (e.tipo === 'sistema' ? 'sistema' : 'bot');
+    if (evAppFilter !== 'all' && src !== evAppFilter) return false;
     if (evFilter !== 'all' && e.tipo !== evFilter) return false;
     if (evDevFilter && e.deviceId !== evDevFilter) return false;
     if (evFolderFilter) {
@@ -1316,13 +1600,18 @@ function pintarEventos(eventos, devicesMap) {
     }
     return true;
   });
+
   const el = document.getElementById('eventos-list');
   el.innerHTML = filtrados.length
-    ? filtrados.map(e => `<div class="ev">
-        <time>${new Date(e.ts).toLocaleString('es-VE')}</time>
-        <span class="ev-tag t-${esc(e.tipo)}">${esc(mapTipo[e.tipo] || e.tipo)}</span>
-        <div>${esc(descEvento(e, devicesMap))}</div>
-      </div>`).join('')
+    ? filtrados.map(e => {
+        const src = e.appType || (e.tipo === 'sistema' ? 'sistema' : 'bot');
+        return `<div class="ev">
+          <time>${new Date(e.ts).toLocaleString('es-VE')}</time>
+          <span class="ev-src src-${esc(src)}">${esc(mapSrc[src] || src)}</span>
+          <span class="ev-tag t-${esc(e.tipo)}">${esc(mapTipo[e.tipo] || e.tipo)}</span>
+          <div>${esc(descEvento(e, devicesMap))}</div>
+        </div>`;
+      }).join('')
     : '<div class="empty">No hay eventos en esta categoría.</div>';
 }
 
@@ -1346,22 +1635,23 @@ async function comando(id, cmd, monto) {
 async function comandoMasivo(cmd) {
   const montoRaw = parseFloat(document.getElementById('bulk-monto').value);
   const monto = isFinite(montoRaw) && montoRaw > 0 ? Math.min(montoRaw, 500) : 0;
+  const folderSel = appFilters.bot.folder;
   const fMap = folderMap(lastState ? lastState.folders : []);
-  const scopeDesc = selectedFolder === '__none__'
-    ? 'los dispositivos SIN CARPETA'
-    : (selectedFolder && fMap[selectedFolder] ? `la carpeta "${fMap[selectedFolder].name}"` : 'TODOS los dispositivos');
+  const scopeDesc = folderSel === '__none__'
+    ? 'los bots SIN CARPETA'
+    : (folderSel && fMap[folderSel] ? `los bots de la carpeta "${fMap[folderSel].name}"` : 'TODOS los bots');
 
   if (!confirm(`¿Enviar ${cmd}${cmd === 'START' && monto > 0 ? ' (' + monto + ' USD)' : ''} a ${scopeDesc} permitidos y en línea?`)) return;
 
   const r = await fetch(API + '/panel/api/command-all', {
     method: 'POST',
     headers: h({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ command: cmd, monto, onlyOnline: true, folderId: selectedFolder })
+    body: JSON.stringify({ command: cmd, monto, onlyOnline: true, folderId: folderSel })
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || 'Error en orden masiva', 'err');
-  if (!j.count) return toast('No había dispositivos elegibles en línea en esta vista', 'info');
-  toast(`Orden ${cmd} enviada a ${j.count} dispositivo(s)`, 'ok');
+  if (!j.count) return toast('No había bots elegibles en línea en esta vista', 'info');
+  toast(`Orden ${cmd} enviada a ${j.count} bot(s)`, 'ok');
   refrescar();
 }
 
@@ -1447,7 +1737,8 @@ async function eliminarCarpeta() {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || 'No se pudo eliminar la carpeta', 'err');
 
-  if (selectedFolder === id) selectedFolder = '';
+  if (appFilters.bot.folder === id) appFilters.bot.folder = '';
+  if (appFilters.bdv.folder === id) appFilters.bdv.folder = '';
   if (cmpFolderFilter === id) cmpFolderFilter = '';
   if (evFolderFilter === id) evFolderFilter = '';
   cerrarModalCarpeta();
@@ -1472,7 +1763,8 @@ function abrirModalEditar(id) {
   const d = lastState && lastState.devices && lastState.devices[id];
   if (!d) return;
   pendingEditId = id;
-  document.getElementById('edit-dev-sub').textContent = `Modelo: ${d.modelo || id} · ID: ${d.androidId || id}`;
+  const appLbl = d.appType === 'bdv' ? '🏦 BDV Mod' : '🤖 Bot Auto';
+  document.getElementById('edit-dev-sub').textContent = `${appLbl} · Modelo: ${d.modelo || idCorto(d)} · ID: ${idCorto(d)}`;
   document.getElementById('edit-alias').value = d.alias || '';
   document.getElementById('edit-notes').value = d.notes || '';
   document.getElementById('edit-date').value = dateToInput(d.expiresAt);
@@ -1530,7 +1822,8 @@ function cerrarModalRevocar() {
 function abrirModalEliminar(id) {
   const d = lastState && lastState.devices && lastState.devices[id];
   pendingDeleteId = id;
-  document.getElementById('delete-dev-label').textContent = `¿Seguro que deseas eliminar a "${d ? (d.alias || d.modelo || id) : id}" (${id})?`;
+  const tag = d && d.appType === 'bdv' ? '[BDV Mod] ' : '[Bot Auto] ';
+  document.getElementById('delete-dev-label').textContent = `¿Seguro que deseas eliminar a ${tag}"${d ? (d.alias || d.modelo || idCorto(d)) : id}"?`;
   document.getElementById('delete-modal').classList.remove('hidden');
 }
 
@@ -1653,27 +1946,87 @@ document.getElementById('kpi-bcv-card').addEventListener('click', () => {
   setTimeout(() => document.getElementById('rate').focus(), 60);
 });
 
-document.getElementById('folder-bar').addEventListener('click', e => {
-  if (e.target.closest('#btn-new-folder')) {
-    abrirModalCarpeta('');
-    return;
-  }
-  const editBtn = e.target.closest('[data-folder-edit]');
-  if (editBtn) {
-    e.stopPropagation();
-    abrirModalCarpeta(editBtn.dataset.folderEdit);
-    return;
-  }
-  const pill = e.target.closest('[data-folder-select]');
-  if (pill) {
-    selectedFolder = pill.dataset.folderSelect;
-    if (lastState) {
-      const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
-      pintarBarraCarpetas(lastState.folders || [], devs);
-      pintarDispositivos(devs, lastState.folders || []);
-    }
-  }
+document.querySelectorAll('.view-toggle').forEach(grp => {
+  grp.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-vmode]');
+    if (btn) aplicarModoVista(btn.dataset.vmode);
+  });
 });
+
+function conectarEventosApp(app) {
+  const bar = document.getElementById(app + '-folder-bar');
+  bar.addEventListener('click', e => {
+    if (e.target.closest('[data-new-folder]')) { abrirModalCarpeta(''); return; }
+    const editBtn = e.target.closest('[data-folder-edit]');
+    if (editBtn) { e.stopPropagation(); abrirModalCarpeta(editBtn.dataset.folderEdit); return; }
+    const pill = e.target.closest('[data-folder-select]');
+    if (pill) {
+      appFilters[app].folder = pill.dataset.folderSelect;
+      if (lastState) {
+        const all = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+        const list = all.filter(d => app === 'bdv' ? d.appType === 'bdv' : d.appType !== 'bdv');
+        pintarBarraCarpetas(app, lastState.folders || [], list);
+        pintarListaApp(app, list, lastState.folders || []);
+      }
+    }
+  });
+
+  document.getElementById(app + '-search').addEventListener('input', e => {
+    appFilters[app].search = e.target.value;
+    if (lastState) {
+      const all = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+      const list = all.filter(d => app === 'bdv' ? d.appType === 'bdv' : d.appType !== 'bdv');
+      pintarListaApp(app, list, lastState.folders || []);
+    }
+  });
+
+  document.getElementById(app + '-filters').addEventListener('click', e => {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    appFilters[app].filter = btn.dataset.filter;
+    document.querySelectorAll(`#${app}-filters .chip`).forEach(c => c.classList.toggle('active', c === btn));
+    if (lastState) {
+      const all = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
+      const list = all.filter(d => app === 'bdv' ? d.appType === 'bdv' : d.appType !== 'bdv');
+      pintarListaApp(app, list, lastState.folders || []);
+    }
+  });
+
+  const listEl = document.getElementById(app + '-list');
+  listEl.addEventListener('input', e => {
+    const inp = e.target.closest('input[data-monto-id]');
+    if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
+  });
+  listEl.addEventListener('change', e => {
+    const sel = e.target.closest('select[data-quick-folder]');
+    if (sel) { sel.blur(); asignarCarpetaRapida(sel.dataset.quickFolder, sel.value); }
+  });
+  listEl.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const action = btn.dataset.action;
+    if (action === 'toggle-allow') {
+      if (btn.dataset.nextAllowed === '1') enviarAllow(id, true, '');
+      else abrirModalRevocar(id, btn.dataset.model || id);
+    } else if (action === 'EDIT') {
+      abrirModalEditar(id);
+    } else if (action === 'DELETE') {
+      abrirModalEliminar(id);
+    } else if (action === 'LOGS') {
+      logDevActual = id;
+      document.getElementById('log-dev').value = id;
+      switchTab('logs');
+    } else if (action === 'START') {
+      comando(id, 'START', obtenerMonto(id));
+    } else if (['STOP', 'WAKE', 'UPDATE'].includes(action)) {
+      comando(id, action, 0);
+    }
+  });
+}
+
+conectarEventosApp('bot');
+conectarEventosApp('bdv');
 
 document.getElementById('folder-color-picker').addEventListener('click', e => {
   const btn = e.target.closest('[data-fcolor]');
@@ -1688,35 +2041,14 @@ document.querySelectorAll('button[data-bulk]').forEach(btn => {
   btn.addEventListener('click', () => comandoMasivo(btn.dataset.bulk));
 });
 
-document.getElementById('dev-search').addEventListener('input', e => {
-  devSearch = e.target.value;
-  if (lastState) {
-    const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
-    pintarDispositivos(devs, lastState.folders || []);
-  }
-});
-
-document.getElementById('dev-filters').addEventListener('click', e => {
-  const btn = e.target.closest('.chip');
-  if (!btn) return;
-  devFilter = btn.dataset.filter;
-  document.querySelectorAll('#dev-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
-  if (lastState) {
-    const devs = Object.values(lastState.devices || {}).sort((a, b) => b.lastSeen - a.lastSeen);
-    pintarDispositivos(devs, lastState.folders || []);
-  }
-});
-
 document.getElementById('cmp-folder-filter').addEventListener('change', e => {
   cmpFolderFilter = e.target.value;
   if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
 });
-
 document.getElementById('cmp-dev-filter').addEventListener('change', e => {
   cmpDevFilter = e.target.value;
   if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
 });
-
 document.getElementById('cmp-status-filters').addEventListener('click', e => {
   const btn = e.target.closest('.chip');
   if (!btn) return;
@@ -1725,16 +2057,21 @@ document.getElementById('cmp-status-filters').addEventListener('click', e => {
   if (lastState) pintarCompras(lastState.compras || [], lastState.devices || {}, lastState.folders || []);
 });
 
+document.getElementById('ev-app-filters').addEventListener('click', e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  evAppFilter = btn.dataset.evApp;
+  document.querySelectorAll('#ev-app-filters .chip').forEach(c => c.classList.toggle('active', c === btn));
+  if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
+});
 document.getElementById('ev-folder-filter').addEventListener('change', e => {
   evFolderFilter = e.target.value;
   if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
 });
-
 document.getElementById('ev-dev-filter').addEventListener('change', e => {
   evDevFilter = e.target.value;
   if (lastState) pintarEventos(lastState.eventos || [], lastState.devices || {});
 });
-
 document.getElementById('ev-filters').addEventListener('click', e => {
   const btn = e.target.closest('.chip');
   if (!btn) return;
@@ -1745,41 +2082,6 @@ document.getElementById('ev-filters').addEventListener('click', e => {
 
 document.getElementById('btn-toggle-help').addEventListener('click', () => {
   document.getElementById('help-box').classList.toggle('hidden');
-});
-
-const devicesList = document.getElementById('devices-list');
-devicesList.addEventListener('input', e => {
-  const inp = e.target.closest('input[data-monto-id]');
-  if (inp) montosGuardados[inp.dataset.montoId] = inp.value;
-});
-devicesList.addEventListener('change', e => {
-  const sel = e.target.closest('select[data-quick-folder]');
-  if (sel) {
-    sel.blur();
-    asignarCarpetaRapida(sel.dataset.quickFolder, sel.value);
-  }
-});
-devicesList.addEventListener('click', e => {
-  const btn = e.target.closest('button[data-action]');
-  if (!btn) return;
-  const id = btn.dataset.id;
-  const action = btn.dataset.action;
-  if (action === 'toggle-allow') {
-    if (btn.dataset.nextAllowed === '1') enviarAllow(id, true, '');
-    else abrirModalRevocar(id, btn.dataset.model || id);
-  } else if (action === 'EDIT') {
-    abrirModalEditar(id);
-  } else if (action === 'DELETE') {
-    abrirModalEliminar(id);
-  } else if (action === 'LOGS') {
-    logDevActual = id;
-    document.getElementById('log-dev').value = id;
-    switchTab('logs');
-  } else if (action === 'START') {
-    comando(id, 'START', obtenerMonto(id));
-  } else if (['STOP', 'WAKE', 'UPDATE'].includes(action)) {
-    comando(id, action, 0);
-  }
 });
 
 document.querySelectorAll('.lic-presets button[data-add-days]').forEach(btn => {
