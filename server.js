@@ -1,13 +1,13 @@
 // ============================================================================
-// BDV Auto — HOST MANAGER
+// BDV Auto — HOST MANAGER (Turso SQLite + Optimizado para 100+ dispositivos)
 // ----------------------------------------------------------------------------
 // - Sin dependencias externas: solo Node.js >= 18.
 // - Endpoints de la app: /health, /api/device/check, /api/status,
 //   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
 //   /api/update/check, /api/update/download
 // - Soporta dos apps aisladas en el mismo celular: BOT ('bot') y BDV Mod ('bdv')
-// - Panel de manager: / (protegido por contrasena, ver MANAGER_PASSWORD)
-// - Persistencia: Upstash Redis (REST) con respaldo local en data/state.json
+// - Persistencia principal: Turso (HTTP /v2/pipeline, tablas por fila)
+//   con migracion automatica desde Upstash Redis y respaldo local.
 // ============================================================================
 
 'use strict';
@@ -16,6 +16,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
 const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
@@ -28,7 +29,7 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const APK_META_FILE = path.join(APK_DIR, 'meta.json');
 const PANEL_FILE = path.join(__dirname, 'public', 'index.html');
 
-const MAX_DEVICES = 500;
+const MAX_DEVICES = 1000;
 const MAX_FOLDERS = 50;
 const MAX_DEVICE_ID_LEN = 140;
 const MAX_EVENTOS = 150;
@@ -51,7 +52,7 @@ const BCV_ENDPOINTS = {
 };
 
 // ---------------------------------------------------------------------------
-// Estado
+// Estado en memoria (RAM)
 // ---------------------------------------------------------------------------
 let state = {
   devices: {},
@@ -116,7 +117,6 @@ function resolverClaveDispositivo(rawId, hint = {}) {
     String(hint.details || '').trim()
   );
 
-  // Si un endpoint llega sin version ni pantalla (ej. /api/logs) y solo existe ficha BDV
   if (!tienePistaBot && state.devices[BDV_PREFIX + limpio] && !state.devices[limpio]) {
     return { key: BDV_PREFIX + limpio, rawDeviceId: limpio, appType: 'bdv' };
   }
@@ -153,6 +153,12 @@ function nuevoDispositivo(key, rawDeviceId, appType) {
   };
 }
 
+function serializarDispositivo(d) {
+  const copia = Object.assign({}, d);
+  delete copia.logs;
+  return JSON.stringify(copia);
+}
+
 function estaVencido(dev, ahora = Date.now()) {
   return !!(dev && Number(dev.expiresAt) > 0 && ahora > Number(dev.expiresAt));
 }
@@ -166,7 +172,9 @@ function esCompraExitosa(status) {
 
 function nombreVisible(dev) {
   if (!dev) return '';
-  return dev.alias ? `${dev.alias} (${dev.modelo || dev.rawDeviceId || dev.id})` : (dev.modelo || dev.rawDeviceId || dev.id);
+  return dev.alias
+    ? `${dev.alias} (${dev.modelo || dev.rawDeviceId || dev.id})`
+    : (dev.modelo || dev.rawDeviceId || dev.id);
 }
 
 function getFolderById(folderId) {
@@ -180,6 +188,7 @@ function getDevice(rawId, crear, hint = {}) {
   if (!state.devices[key] && crear) {
     if (Object.keys(state.devices).length >= MAX_DEVICES) return null;
     state.devices[key] = nuevoDispositivo(key, rawDeviceId, appType);
+    marcarDispositivoSucio(key, true);
     agregarEvento(
       'dispositivo',
       key,
@@ -222,7 +231,7 @@ function normalizarDispositivos() {
       return true;
     });
 
-  let huboMigracion = false;
+  let huboMigracionInterna = false;
   for (const id of Object.keys(state.devices)) {
     if (!id.trim()) {
       delete state.devices[id];
@@ -246,7 +255,7 @@ function normalizarDispositivos() {
         state.devices[nuevaClave] = d;
         delete state.devices[id];
         targetKey = nuevaClave;
-        huboMigracion = true;
+        huboMigracionInterna = true;
       }
     }
 
@@ -273,27 +282,106 @@ function normalizarDispositivos() {
     }
   }
 
-  if (huboMigracion) programarGuardado(true);
-}
-
-function agregarEvento(tipo, deviceId, data, appTypeOverride) {
-  const dev = state.devices[deviceId];
-  const appType = appTypeOverride || (dev ? dev.appType : (tipo === 'sistema' ? 'sistema' : 'bot'));
-  state.eventos.unshift({ ts: Date.now(), tipo, deviceId, appType, data });
-  if (state.eventos.length > MAX_EVENTOS) state.eventos.length = MAX_EVENTOS;
-  programarGuardado(true);
+  return huboMigracionInterna;
 }
 
 // ---------------------------------------------------------------------------
-// Persistencia (Upstash Redis + respaldo local)
+// Persistencia: Turso (principal) / Upstash Redis (migracion y respaldo) / Local
 // ---------------------------------------------------------------------------
+function normalizarTursoUrl(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s.replace(/^(libsql|turso):\/\//i, 'https://').replace(/\/+$/, '');
+  if (!/\/v2\/pipeline$/i.test(s)) s += '/v2/pipeline';
+  return s;
+}
+
+const TURSO_PIPELINE_URL = normalizarTursoUrl(process.env.TURSO_DATABASE_URL || '');
+const TURSO_TOKEN = String(process.env.TURSO_AUTH_TOKEN || '').trim();
+const USE_TURSO = !!(TURSO_PIPELINE_URL && TURSO_TOKEN);
+
 const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/+$/, '');
-const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const UPSTASH_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const USE_UPSTASH = !!(UPSTASH_URL && UPSTASH_TOKEN);
 const STATE_KEY = 'bdv_auto_state';
+
+const HEARTBEAT_FLUSH_MS = 15 * 60 * 1000;
 const UPSTASH_THROTTLE_MS = 60 * 1000;
 
+function encodeTursoArg(v) {
+  if (v === null || v === undefined) return { type: 'null' };
+  if (typeof v === 'boolean') return { type: 'integer', value: v ? '1' : '0' };
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return { type: 'null' };
+    if (Number.isInteger(v)) return { type: 'integer', value: String(v) };
+    return { type: 'float', value: v };
+  }
+  if (typeof v === 'string') return { type: 'text', value: v };
+  return { type: 'text', value: JSON.stringify(v) };
+}
+
+async function tursoPipeline(stmts) {
+  if (!USE_TURSO || !stmts.length) return [];
+  const requests = stmts.map((st) => {
+    const stmt = { sql: st.sql };
+    if (st.args && st.args.length) stmt.args = st.args.map(encodeTursoArg);
+    return { type: 'execute', stmt };
+  });
+  requests.push({ type: 'close' });
+
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const res = await fetch(TURSO_PIPELINE_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TURSO_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ requests }),
+      signal: ctl.signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Turso HTTP ${res.status}: ${txt.slice(0, 180)}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data.results) ? data.results : [];
+    const parsed = [];
+    for (let i = 0; i < stmts.length; i++) {
+      const r = results[i];
+      if (!r || r.type === 'error') {
+        throw new Error('Turso SQL error: ' + ((r && r.error && r.error.message) || 'desconocido'));
+      }
+      const execRes = r.response && r.response.result ? r.response.result : { cols: [], rows: [] };
+      const cols = (execRes.cols || []).map((c) => c.name);
+      const rows = (execRes.rows || []).map((row) => {
+        const obj = {};
+        for (let c = 0; c < cols.length; c++) {
+          const cell = row[c];
+          if (!cell || cell.type === 'null') obj[cols[c]] = null;
+          else if (cell.type === 'integer') obj[cols[c]] = Number(cell.value);
+          else if (cell.type === 'float') obj[cols[c]] = cell.value === null ? null : Number(cell.value);
+          else obj[cols[c]] = cell.value;
+        }
+        return obj;
+      });
+      parsed.push({ cols, rows, affected: execRes.affected_row_count || 0 });
+    }
+    return parsed;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function tursoBatchChunked(stmts, chunkSize = 40) {
+  for (let i = 0; i < stmts.length; i += chunkSize) {
+    await tursoPipeline(stmts.slice(i, i + chunkSize));
+  }
+}
+
 async function upstashCmd(comando) {
-  if (!UPSTASH_URL || !UPSTASH_TOKEN) return null;
+  if (!USE_UPSTASH) return null;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 8000);
   try {
@@ -314,21 +402,237 @@ async function upstashCmd(comando) {
   }
 }
 
+// Colas de escritura incremental (evitan escribir en cada heartbeat)
+const dirtyDevices = new Set();
+const deletedDevices = new Set();
+const heartbeatDevices = new Set();
+const dirtyFolderIds = new Set();
+const deletedFolderIds = new Set();
+let pendingCompras = [];
+let pendingEventos = [];
+let dirtyConfig = false;
+let trimCounter = 0;
+
+let tursoReady = false;
 let saveTimer = null;
 let saveIsUrgent = false;
+let flushing = false;
 let lastUpstashSave = 0;
 
-async function guardarAhora() {
+function marcarDispositivoSucio(id, urgente = true) {
+  if (!id) return;
+  deletedDevices.delete(id);
+  if (urgente) {
+    dirtyDevices.add(id);
+    heartbeatDevices.delete(id);
+    programarGuardado(true);
+  } else if (!dirtyDevices.has(id)) {
+    heartbeatDevices.add(id);
+  }
+}
+
+function marcarDispositivoEliminado(id) {
+  if (!id) return;
+  dirtyDevices.delete(id);
+  heartbeatDevices.delete(id);
+  deletedDevices.add(id);
+  programarGuardado(true);
+}
+
+function marcarCarpetaSucia(id) {
+  if (!id) return;
+  deletedFolderIds.delete(id);
+  dirtyFolderIds.add(id);
+  programarGuardado(true);
+}
+
+function marcarCarpetaEliminada(id) {
+  if (!id) return;
+  dirtyFolderIds.delete(id);
+  deletedFolderIds.add(id);
+  programarGuardado(true);
+}
+
+function marcarConfigSucia(urgente = true) {
+  dirtyConfig = true;
+  programarGuardado(urgente);
+}
+
+function agregarEvento(tipo, deviceId, data, appTypeOverride) {
+  const dev = state.devices[deviceId];
+  const appType = appTypeOverride || (dev ? dev.appType : (tipo === 'sistema' ? 'sistema' : 'bot'));
+  const ev = { ts: Date.now(), tipo, deviceId, appType, data };
+  state.eventos.unshift(ev);
+  if (state.eventos.length > MAX_EVENTOS) state.eventos.length = MAX_EVENTOS;
+  pendingEventos.push(ev);
+  programarGuardado(true);
+}
+
+function serializarEstadoSinLogs() {
+  const cleanDevices = {};
+  for (const id of Object.keys(state.devices)) {
+    const copia = Object.assign({}, state.devices[id]);
+    delete copia.logs;
+    cleanDevices[id] = copia;
+  }
+  return JSON.stringify({
+    devices: cleanDevices,
+    folders: state.folders,
+    eventos: state.eventos,
+    compras: state.compras,
+    compraStats: state.compraStats,
+    manualRate: state.manualRate,
+    bcvSource: state.bcvSource,
+    bcv: state.bcv,
+  });
+}
+
+function construirSentenciasConfig() {
+  const now = Date.now();
+  return [
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['manualRate', String(state.manualRate || 0), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['bcvSource', String(state.bcvSource || 'dolares_oficial'), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['bcv', JSON.stringify(state.bcv || {}), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['compraStats', JSON.stringify(state.compraStats || { ok: 0, fail: 0, totalUsd: 0 }), now],
+    },
+  ];
+}
+
+async function flushTurso(incluirHeartbeats = false) {
+  if (!USE_TURSO || !tursoReady || flushing) return;
+
+  const devIds = Array.from(dirtyDevices);
+  const delDevIds = Array.from(deletedDevices);
+  const hbIds = incluirHeartbeats ? Array.from(heartbeatDevices) : [];
+  const fIds = Array.from(dirtyFolderIds);
+  const delFIds = Array.from(deletedFolderIds);
+  const comprasBatch = pendingCompras;
+  const eventosBatch = pendingEventos;
+  const saveCfg = dirtyConfig;
+
+  if (
+    !devIds.length &&
+    !delDevIds.length &&
+    !hbIds.length &&
+    !fIds.length &&
+    !delFIds.length &&
+    !comprasBatch.length &&
+    !eventosBatch.length &&
+    !saveCfg
+  ) {
+    return;
+  }
+
+  dirtyDevices.clear();
+  deletedDevices.clear();
+  if (incluirHeartbeats) heartbeatDevices.clear();
+  dirtyFolderIds.clear();
+  deletedFolderIds.clear();
+  pendingCompras = [];
+  pendingEventos = [];
+  dirtyConfig = false;
+
+  const stmts = [];
+  const now = Date.now();
+
+  for (const id of delDevIds) {
+    stmts.push({ sql: 'DELETE FROM devices WHERE id = ?', args: [id] });
+  }
+
+  const allSaveIds = new Set([...devIds, ...hbIds]);
+  for (const id of allSaveIds) {
+    const dev = state.devices[id];
+    if (!dev) continue;
+    stmts.push({
+      sql: 'INSERT INTO devices (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at',
+      args: [id, serializarDispositivo(dev), now],
+    });
+  }
+
+  for (const fid of delFIds) {
+    stmts.push({ sql: 'DELETE FROM folders WHERE id = ?', args: [fid] });
+  }
+  for (const fid of fIds) {
+    const f = getFolderById(fid);
+    if (!f) continue;
+    stmts.push({
+      sql: 'INSERT INTO folders (id, name, color, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color',
+      args: [f.id, f.name, f.color, f.createdAt || now],
+    });
+  }
+
+  if (saveCfg) {
+    stmts.push(...construirSentenciasConfig());
+  }
+
+  for (const c of comprasBatch) {
+    stmts.push({
+      sql: 'INSERT INTO compras (ts, data) VALUES (?, ?)',
+      args: [c.ts || now, JSON.stringify(c)],
+    });
+  }
+
+  for (const e of eventosBatch) {
+    stmts.push({
+      sql: 'INSERT INTO eventos (ts, data) VALUES (?, ?)',
+      args: [e.ts || now, JSON.stringify(e)],
+    });
+  }
+
+  trimCounter += comprasBatch.length + eventosBatch.length;
+  if (trimCounter >= 40) {
+    trimCounter = 0;
+    stmts.push({
+      sql: 'DELETE FROM compras WHERE id NOT IN (SELECT id FROM compras ORDER BY ts DESC, id DESC LIMIT ?)',
+      args: [MAX_COMPRAS],
+    });
+    stmts.push({
+      sql: 'DELETE FROM eventos WHERE id NOT IN (SELECT id FROM eventos ORDER BY ts DESC, id DESC LIMIT ?)',
+      args: [MAX_EVENTOS],
+    });
+  }
+
+  flushing = true;
+  try {
+    await tursoBatchChunked(stmts, 40);
+  } catch (e) {
+    console.error('Error guardando en Turso (se reintentara):', e.message);
+    for (const id of devIds) dirtyDevices.add(id);
+    for (const id of delDevIds) deletedDevices.add(id);
+    for (const id of hbIds) heartbeatDevices.add(id);
+    for (const fid of fIds) dirtyFolderIds.add(fid);
+    for (const fid of delFIds) deletedFolderIds.add(fid);
+    pendingCompras = comprasBatch.concat(pendingCompras);
+    pendingEventos = eventosBatch.concat(pendingEventos);
+    if (saveCfg) dirtyConfig = true;
+  } finally {
+    flushing = false;
+  }
+}
+
+async function guardarAhora(incluirHeartbeats = false) {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
   saveIsUrgent = false;
-  const payload = JSON.stringify(state);
 
-  if (UPSTASH_URL && UPSTASH_TOKEN) {
+  if (USE_TURSO && tursoReady) {
+    await flushTurso(incluirHeartbeats);
+  } else if (USE_UPSTASH) {
     try {
-      await upstashCmd(['SET', STATE_KEY, payload]);
+      await upstashCmd(['SET', STATE_KEY, serializarEstadoSinLogs()]);
       lastUpstashSave = Date.now();
     } catch (e) {
       console.error('Error guardando en Upstash:', e.message);
@@ -337,7 +641,7 @@ async function guardarAhora() {
 
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, payload);
+    fs.writeFileSync(STATE_FILE, serializarEstadoSinLogs());
   } catch (e) {
     console.error('No se pudo guardar el estado local:', e.message);
   }
@@ -351,20 +655,175 @@ function programarGuardado(urgente = false) {
     }
     if (saveTimer) return;
     saveIsUrgent = true;
-    saveTimer = setTimeout(() => { guardarAhora(); }, 1500);
+    saveTimer = setTimeout(() => { guardarAhora(false); }, 1000);
     return;
   }
 
   if (saveTimer) return;
-  const espera = (UPSTASH_URL && UPSTASH_TOKEN)
-    ? Math.max(1500, UPSTASH_THROTTLE_MS - (Date.now() - lastUpstashSave))
-    : 3000;
+  const espera = USE_TURSO
+    ? 5000
+    : (USE_UPSTASH ? Math.max(1500, UPSTASH_THROTTLE_MS - (Date.now() - lastUpstashSave)) : 3000);
   saveIsUrgent = false;
-  saveTimer = setTimeout(() => { guardarAhora(); }, espera);
+  saveTimer = setTimeout(() => { guardarAhora(false); }, espera);
+}
+
+async function inicializarEsquemaTurso() {
+  await tursoPipeline([
+    { sql: 'CREATE TABLE IF NOT EXISTS kv_config (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)' },
+    { sql: 'CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at INTEGER NOT NULL)' },
+    { sql: 'CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)' },
+    { sql: 'CREATE TABLE IF NOT EXISTS compras (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, data TEXT NOT NULL)' },
+    { sql: 'CREATE TABLE IF NOT EXISTS eventos (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, data TEXT NOT NULL)' },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_compras_ts ON compras (ts DESC)' },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_eventos_ts ON eventos (ts DESC)' },
+  ]);
+}
+
+async function volcarEstadoCompletoATurso() {
+  const now = Date.now();
+  const stmts = [];
+
+  for (const f of state.folders) {
+    stmts.push({
+      sql: 'INSERT INTO folders (id, name, color, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color',
+      args: [f.id, f.name, f.color, f.createdAt || now],
+    });
+  }
+
+  for (const id of Object.keys(state.devices)) {
+    stmts.push({
+      sql: 'INSERT INTO devices (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at',
+      args: [id, serializarDispositivo(state.devices[id]), now],
+    });
+  }
+
+  for (const c of state.compras.slice(0, MAX_COMPRAS).reverse()) {
+    stmts.push({
+      sql: 'INSERT INTO compras (ts, data) VALUES (?, ?)',
+      args: [c.ts || now, JSON.stringify(c)],
+    });
+  }
+
+  for (const e of state.eventos.slice(0, MAX_EVENTOS).reverse()) {
+    stmts.push({
+      sql: 'INSERT INTO eventos (ts, data) VALUES (?, ?)',
+      args: [e.ts || now, JSON.stringify(e)],
+    });
+  }
+
+  stmts.push(...construirSentenciasConfig());
+  stmts.push({
+    sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+    args: ['migrated', '1', now],
+  });
+
+  await tursoBatchChunked(stmts, 40);
+}
+
+async function cargarDesdeTurso() {
+  await inicializarEsquemaTurso();
+  const res = await tursoPipeline([
+    { sql: 'SELECT k, v FROM kv_config' },
+    { sql: 'SELECT id, name, color, created_at FROM folders ORDER BY created_at ASC' },
+    { sql: 'SELECT id, data FROM devices' },
+    { sql: 'SELECT data FROM compras ORDER BY ts DESC, id DESC LIMIT ?', args: [MAX_COMPRAS] },
+    { sql: 'SELECT data FROM eventos ORDER BY ts DESC, id DESC LIMIT ?', args: [MAX_EVENTOS] },
+  ]);
+
+  const cfgMap = {};
+  for (const row of res[0].rows) cfgMap[row.k] = row.v;
+  const folderRows = res[1].rows;
+  const deviceRows = res[2].rows;
+  const compraRows = res[3].rows;
+  const eventoRows = res[4].rows;
+
+  const tursoVacio = !deviceRows.length && !folderRows.length && cfgMap.migrated !== '1';
+
+  if (tursoVacio && USE_UPSTASH) {
+    try {
+      const raw = await upstashCmd(['GET', STATE_KEY]);
+      if (raw) {
+        state = Object.assign(state, JSON.parse(raw));
+        normalizarDispositivos();
+        await volcarEstadoCompletoATurso();
+        tursoReady = true;
+        console.log(
+          `Migracion automatica completada de Upstash a Turso: ${Object.keys(state.devices).length} dispositivo(s), ${state.folders.length} carpeta(s), ${state.compras.length} compra(s)`
+        );
+        return;
+      }
+    } catch (e) {
+      console.error('Error leyendo Upstash para migrar a Turso:', e.message);
+    }
+  }
+
+  if (cfgMap.manualRate !== undefined) state.manualRate = Number(cfgMap.manualRate) || 0;
+  if (cfgMap.bcvSource && BCV_ENDPOINTS[cfgMap.bcvSource]) state.bcvSource = cfgMap.bcvSource;
+  if (cfgMap.bcv) {
+    try { state.bcv = Object.assign(state.bcv, JSON.parse(cfgMap.bcv)); } catch (_) {}
+  }
+  if (cfgMap.compraStats) {
+    try { state.compraStats = Object.assign(state.compraStats, JSON.parse(cfgMap.compraStats)); } catch (_) {}
+  }
+
+  state.folders = folderRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    createdAt: Number(r.created_at) || Date.now(),
+  }));
+
+  state.devices = {};
+  for (const r of deviceRows) {
+    try {
+      const d = JSON.parse(r.data);
+      state.devices[r.id] = d;
+    } catch (_) {}
+  }
+
+  state.compras = [];
+  for (const r of compraRows) {
+    try { state.compras.push(JSON.parse(r.data)); } catch (_) {}
+  }
+
+  state.eventos = [];
+  for (const r of eventoRows) {
+    try { state.eventos.push(JSON.parse(r.data)); } catch (_) {}
+  }
+
+  const huboMigracionInterna = normalizarDispositivos();
+  tursoReady = true;
+
+  if (cfgMap.migrated !== '1') {
+    await tursoPipeline([
+      {
+        sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+        args: ['migrated', '1', Date.now()],
+      },
+    ]);
+  }
+  if (huboMigracionInterna) {
+    for (const id of Object.keys(state.devices)) marcarDispositivoSucio(id, true);
+  }
+
+  console.log(
+    `Estado restaurado desde Turso (${Object.keys(state.devices).length} dispositivo(s), ${state.folders.length} carpeta(s))`
+  );
 }
 
 async function cargarEstado() {
-  if (UPSTASH_URL && UPSTASH_TOKEN) {
+  if (USE_TURSO) {
+    try {
+      await cargarDesdeTurso();
+      try { fs.mkdirSync(APK_DIR, { recursive: true }); } catch (_) {}
+      return;
+    } catch (e) {
+      console.error('Error conectando a Turso (se usa respaldo temporal):', e.message);
+      tursoReady = false;
+    }
+  }
+
+  if (USE_UPSTASH) {
     try {
       const raw = await upstashCmd(['GET', STATE_KEY]);
       if (raw) {
@@ -432,7 +891,7 @@ async function consultarBcvApi(forzar = false) {
           source,
           fechaActualizacion: String(j.fechaActualizacion || ''),
         };
-        programarGuardado(forzar);
+        marcarConfigSucia(forzar);
         return valor;
       }
     }
@@ -517,7 +976,7 @@ function tokenValido(req) {
 }
 
 // ---------------------------------------------------------------------------
-// Utilidades HTTP
+// Utilidades HTTP (con compresion gzip opcional)
 // ---------------------------------------------------------------------------
 function leerJson(req, limite) {
   return new Promise((resolve) => {
@@ -550,8 +1009,19 @@ function leerBinario(req, limite) {
   });
 }
 
-function enviarJson(res, codigo, obj) {
-  const cuerpo = JSON.stringify(obj);
+function enviarJson(res, codigo, obj, req) {
+  const cuerpo = Buffer.from(JSON.stringify(obj), 'utf8');
+  const aceptaGzip = req && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  if (aceptaGzip && cuerpo.length > 1024) {
+    const gz = zlib.gzipSync(cuerpo, { level: 6 });
+    res.writeHead(codigo, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Encoding': 'gzip',
+      'Vary': 'Accept-Encoding',
+      'Cache-Control': 'no-store',
+    });
+    return res.end(gz);
+  }
   res.writeHead(codigo, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -568,7 +1038,6 @@ function agregarLog(device, lineas) {
   if (device.logs.length > MAX_LOGS_POR_DISPOSITIVO) {
     device.logs = device.logs.slice(-MAX_LOGS_POR_DISPOSITIVO);
   }
-  programarGuardado(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +1050,11 @@ const server = http.createServer(async (req, res) => {
   try {
     // ----------------------- Endpoints de la APP ---------------------------
     if (req.method === 'GET' && ruta === '/health') {
-      return enviarJson(res, 200, { status: 'ok', ts: Date.now() });
+      return enviarJson(res, 200, {
+        status: 'ok',
+        ts: Date.now(),
+        db: USE_TURSO && tursoReady ? 'turso' : (USE_UPSTASH ? 'upstash' : 'local'),
+      });
     }
 
     if (req.method === 'GET' && ruta === '/api/device/check') {
@@ -594,10 +1067,14 @@ const server = http.createServer(async (req, res) => {
       const dev = getDevice(deviceId, true, { appVersion, appType: appParam });
       if (!dev) return enviarJson(res, 429, { allowed: false, reason: 'Limite de dispositivos alcanzado' });
 
+      const cambioVersion =
+        (appVersion && dev.appVersion !== appVersion) ||
+        (appVersionCode && dev.appVersionCode !== appVersionCode);
+
       dev.lastSeen = Date.now();
       if (appVersion) dev.appVersion = appVersion;
       if (appVersionCode) dev.appVersionCode = appVersionCode;
-      programarGuardado(false);
+      marcarDispositivoSucio(dev.id, cambioVersion);
 
       const vencido = estaVencido(dev);
       const permitido = !!dev.allowed && !vencido;
@@ -611,6 +1088,7 @@ const server = http.createServer(async (req, res) => {
         dev.pendingCommand = null;
         dev.lastCommandId = cmd.commandId;
         dev.lastCommandAt = Date.now();
+        marcarDispositivoSucio(dev.id, true);
         agregarEvento('comando', dev.id, {
           command: cmd.command,
           monto: cmd.monto,
@@ -637,6 +1115,12 @@ const server = http.createServer(async (req, res) => {
       });
       if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
 
+      const nuevaVer = j.appVersion ? String(j.appVersion).slice(0, 32) : '';
+      const nuevoCode = j.appVersionCode ? (parseInt(j.appVersionCode, 10) || 0) : 0;
+      const cambioVersion =
+        (nuevaVer && dev.appVersion !== nuevaVer) ||
+        (nuevoCode && dev.appVersionCode !== nuevoCode);
+
       dev.lastSeen = Date.now();
       dev.lastStatus = {
         ts: Date.now(),
@@ -645,9 +1129,9 @@ const server = http.createServer(async (req, res) => {
         running: !!j.running,
         details: String(j.details || ''),
       };
-      if (j.appVersion) dev.appVersion = String(j.appVersion).slice(0, 32);
-      if (j.appVersionCode) dev.appVersionCode = parseInt(j.appVersionCode, 10) || 0;
-      programarGuardado(false);
+      if (nuevaVer) dev.appVersion = nuevaVer;
+      if (nuevoCode) dev.appVersionCode = nuevoCode;
+      marcarDispositivoSucio(dev.id, cambioVersion);
       return enviarJson(res, 200, { ok: true });
     }
 
@@ -661,6 +1145,7 @@ const server = http.createServer(async (req, res) => {
 
       dev.lastSeen = Date.now();
       dev.lastPrimerPaso = { ts: Date.now(), monto: Number(j.monto) || 0, details: String(j.details || '') };
+      marcarDispositivoSucio(dev.id, true);
       agregarEvento('primer-paso', dev.id, { monto: Number(j.monto) || 0, details: String(j.details || '') }, 'bot');
       return enviarJson(res, 200, { ok: true });
     }
@@ -694,7 +1179,7 @@ const server = http.createServer(async (req, res) => {
         state.compraStats.fail += 1;
       }
 
-      state.compras.unshift({
+      const compraObj = {
         ts: ahora,
         deviceId: dev.id,
         alias: dev.alias || '',
@@ -706,9 +1191,13 @@ const server = http.createServer(async (req, res) => {
         operacion,
         detalles,
         ok,
-      });
+      };
+      state.compras.unshift(compraObj);
       if (state.compras.length > MAX_COMPRAS) state.compras.length = MAX_COMPRAS;
+      pendingCompras.push(compraObj);
 
+      marcarDispositivoSucio(dev.id, true);
+      marcarConfigSucia(true);
       agregarEvento('compra', dev.id, { status, monto, tasa, operacion, detalles, ok }, 'bot');
       return enviarJson(res, 200, { ok: true });
     }
@@ -772,7 +1261,6 @@ const server = http.createServer(async (req, res) => {
 
     // ----------------------- Panel del MANAGER ----------------------------
     if (req.method === 'GET' && (ruta === '/' || ruta === '/index.html')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       let html;
       try {
         html = fs.readFileSync(PANEL_FILE);
@@ -788,6 +1276,18 @@ const server = http.createServer(async (req, res) => {
           '<code>public/index.html</code> al repositorio y vuelve a desplegar.</p></body></html>'
         );
       }
+      const aceptaGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+      if (aceptaGzip && html.length > 1024) {
+        const gz = zlib.gzipSync(html, { level: 6 });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Vary': 'Accept-Encoding',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(gz);
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(html);
     }
 
@@ -815,14 +1315,17 @@ const server = http.createServer(async (req, res) => {
         for (const id of Object.keys(state.devices)) {
           const d = state.devices[id];
           const vencido = estaVencido(d, ahora);
-          dispositivos[id] = Object.assign({}, d, {
+          const resumen = Object.assign({}, d, {
             appType: d.appType === 'bdv' ? 'bdv' : 'bot',
             rawDeviceId: d.rawDeviceId || quitarPrefijoBdv(id),
             reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
             sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
             expired: vencido,
             effectiveAllowed: !!d.allowed && !vencido,
+            logCount: Array.isArray(d.logs) ? d.logs.length : 0,
           });
+          delete resumen.logs;
+          dispositivos[id] = resumen;
         }
         return enviarJson(res, 200, {
           devices: dispositivos,
@@ -839,7 +1342,7 @@ const server = http.createServer(async (req, res) => {
           bcvSource: state.bcvSource || 'dolares_oficial',
           apk: leerMetaApk(),
           autoApprove: AUTO_APPROVE,
-        });
+        }, req);
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/folders') {
@@ -854,6 +1357,7 @@ const server = http.createServer(async (req, res) => {
           if (!folder) return enviarJson(res, 404, { error: 'Carpeta no encontrada' });
           folder.name = name;
           folder.color = color;
+          marcarCarpetaSucia(folder.id);
           agregarEvento('sistema', '', { info: `Carpeta actualizada: ${name}` }, 'sistema');
           return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
         }
@@ -868,6 +1372,7 @@ const server = http.createServer(async (req, res) => {
           createdAt: Date.now(),
         };
         state.folders.push(folder);
+        marcarCarpetaSucia(folder.id);
         agregarEvento('sistema', '', { info: `Carpeta creada: ${name}` }, 'sistema');
         return enviarJson(res, 200, { ok: true, folder, folders: state.folders });
       }
@@ -883,9 +1388,11 @@ const server = http.createServer(async (req, res) => {
         for (const devId of Object.keys(state.devices)) {
           if (state.devices[devId].folderId === id) {
             state.devices[devId].folderId = '';
+            marcarDispositivoSucio(devId, true);
             moved += 1;
           }
         }
+        marcarCarpetaEliminada(id);
         agregarEvento('sistema', '', {
           info: `Carpeta eliminada: ${removed.name} (${moved} equipo(s) movidos a Sin carpeta)`,
         }, 'sistema');
@@ -911,6 +1418,7 @@ const server = http.createServer(async (req, res) => {
           monto,
           commandId: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
         };
+        marcarDispositivoSucio(dev.id, true);
         agregarEvento('comando', dev.id, {
           command: cmd,
           monto,
@@ -957,6 +1465,7 @@ const server = http.createServer(async (req, res) => {
             monto,
             commandId: 'cm-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           };
+          marcarDispositivoSucio(dev.id, true);
           count += 1;
         }
 
@@ -990,6 +1499,7 @@ const server = http.createServer(async (req, res) => {
           dev.expiresAt = isFinite(exp) && exp > 0 ? Math.floor(exp) : 0;
         }
 
+        marcarDispositivoSucio(dev.id, true);
         const folderObj = getFolderById(dev.folderId);
         const folderInfo = folderObj ? `carpeta: ${folderObj.name}` : 'sin carpeta';
         const licInfo = dev.expiresAt > 0
@@ -1009,6 +1519,7 @@ const server = http.createServer(async (req, res) => {
         const label = nombreVisible(dev);
         const appType = dev.appType;
         delete state.devices[id];
+        marcarDispositivoEliminado(id);
         agregarEvento('dispositivo', id, { info: `Dispositivo eliminado del panel (${label})` }, appType);
         return enviarJson(res, 200, { ok: true });
       }
@@ -1019,6 +1530,7 @@ const server = http.createServer(async (req, res) => {
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
         dev.allowed = !!j.allowed;
         dev.reason = dev.allowed ? '' : String(j.reason || 'Acceso revocado por el administrador');
+        marcarDispositivoSucio(dev.id, true);
         agregarEvento('dispositivo', dev.id, {
           info: dev.allowed ? 'Dispositivo PERMITIDO' : 'Dispositivo REVOCADO: ' + dev.reason,
         }, dev.appType);
@@ -1030,6 +1542,7 @@ const server = http.createServer(async (req, res) => {
         if (j.source && BCV_ENDPOINTS[j.source]) {
           state.bcvSource = j.source;
           await consultarBcvApi(true);
+          marcarConfigSucia(true);
           agregarEvento('sistema', '', {
             info: `Fuente BCV cambiada a ${j.source} (${state.bcv.rate || 0})`,
           }, 'sistema');
@@ -1042,6 +1555,7 @@ const server = http.createServer(async (req, res) => {
         let r = Number(j.rate);
         if (!isFinite(r) || r < 0) r = 0;
         state.manualRate = r > 0 ? r : 0;
+        marcarConfigSucia(true);
         agregarEvento('sistema', '', {
           info: state.manualRate > 0 ? `Tasa BCV manual: ${state.manualRate}` : 'Tasa BCV manual desactivada (automatica)',
         }, 'sistema');
@@ -1051,7 +1565,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && ruta === '/panel/api/logs') {
         const dev = state.devices[limpiarDeviceId(u.searchParams.get('deviceId'))];
         if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
-        return enviarJson(res, 200, { logs: dev.logs.slice(-200) });
+        return enviarJson(res, 200, { logs: dev.logs.slice(-200) }, req);
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/apk') {
@@ -1095,8 +1609,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Sincronizacion periodica de heartbeats en segundo plano (cada 15 min)
+const hbTimer = setInterval(() => {
+  if (USE_TURSO && tursoReady && heartbeatDevices.size > 0) {
+    flushTurso(true).catch(() => {});
+  }
+}, HEARTBEAT_FLUSH_MS);
+if (hbTimer.unref) hbTimer.unref();
+
 async function apagarLimpio() {
-  if (saveTimer) await guardarAhora();
+  clearInterval(hbTimer);
+  try { await guardarAhora(true); } catch (_) {}
   process.exit(0);
 }
 process.on('SIGTERM', apagarLimpio);
@@ -1104,12 +1627,12 @@ process.on('SIGINT', apagarLimpio);
 
 cargarEstado().then(() => {
   server.listen(PORT, () => {
+    const modoDb = USE_TURSO && tursoReady
+      ? 'Turso SQLite (tablas por fila)'
+      : (USE_UPSTASH ? 'Upstash Redis (respaldo)' : 'Local (efimera en Render Free)');
     console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
     console.log('Panel: http://localhost:' + PORT + '/');
-    console.log(
-      'Persistencia:',
-      UPSTASH_URL && UPSTASH_TOKEN ? 'Upstash Redis (permanente)' : 'Local (efimera en Render Free)'
-    );
+    console.log('Persistencia:', modoDb);
     console.log(
       'Contrasena del manager:',
       MANAGER_PASSWORD === 'bdv-manager-2026'
