@@ -1,13 +1,12 @@
 // ============================================================================
-// BDV Auto — HOST MANAGER (Turso SQLite + Optimizado para 100+ dispositivos)
+// BDV Auto — HOST MANAGER (Turso SQLite + Keep-Alive + 100+ dispositivos)
 // ----------------------------------------------------------------------------
 // - Sin dependencias externas: solo Node.js >= 18.
 // - Endpoints de la app: /health, /api/device/check, /api/status,
 //   /api/primer-paso, /api/compra, /api/logs, /api/bcv,
 //   /api/update/check, /api/update/download
 // - Soporta dos apps aisladas en el mismo celular: BOT ('bot') y BDV Mod ('bdv')
-// - Persistencia principal: Turso (HTTP /v2/pipeline, tablas por fila)
-//   con migracion automatica desde Upstash Redis y respaldo local.
+// - Keep-Alive integrado: auto-ping configurable guardado en Turso + monitor RAM
 // ============================================================================
 
 'use strict';
@@ -63,7 +62,127 @@ let state = {
   manualRate: 0,
   bcvSource: 'dolares_oficial',
   bcv: { rate: 0, ts: 0, fechaActualizacion: '', source: 'dolares_oficial' },
+  keepAlive: { enabled: false, intervalMin: 10, url: '' },
 };
+
+// Keep-Alive en RAM (no consume escrituras en Turso)
+let detectedBaseUrl = String(process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+let kaTimer = null;
+const keepAliveRuntime = {
+  nextPingAt: 0,
+  lastPingTs: 0,
+  lastStatus: 0,
+  lastLatencyMs: 0,
+  lastError: '',
+  okCount: 0,
+  failCount: 0,
+  history: [],
+};
+
+function limpiarUrlBase(raw) {
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https:\/\/[a-z0-9.-]+(:\d+)?(\/.*)?$/i.test(s)) return '';
+  return s.replace(/\/health$/i, '');
+}
+
+function obtenerUrlKeepAlive() {
+  const base = limpiarUrlBase(state.keepAlive && state.keepAlive.url)
+    || limpiarUrlBase(detectedBaseUrl)
+    || 'https://bdv-auto-manager.onrender.com';
+  return base + '/health';
+}
+
+function registrarBaseDesdeReq(req) {
+  if (detectedBaseUrl) return;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (!host || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) return;
+  detectedBaseUrl = 'https://' + host;
+}
+
+function obtenerResumenKeepAlive() {
+  const cfg = state.keepAlive || { enabled: false, intervalMin: 10, url: '' };
+  const intervalMin = Math.max(1, Math.min(14, Number(cfg.intervalMin) || 10));
+  return {
+    enabled: !!cfg.enabled,
+    intervalMin,
+    url: cfg.url || '',
+    targetUrl: obtenerUrlKeepAlive(),
+    nextPingAt: cfg.enabled ? keepAliveRuntime.nextPingAt : 0,
+    lastPingTs: keepAliveRuntime.lastPingTs,
+    lastStatus: keepAliveRuntime.lastStatus,
+    lastLatencyMs: keepAliveRuntime.lastLatencyMs,
+    lastError: keepAliveRuntime.lastError,
+    okCount: keepAliveRuntime.okCount,
+    failCount: keepAliveRuntime.failCount,
+    history: keepAliveRuntime.history.slice(0, 30),
+  };
+}
+
+async function ejecutarKeepAlivePing(origen = 'server') {
+  const targetUrl = obtenerUrlKeepAlive();
+  const inicio = Date.now();
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 10000);
+  let status = 0;
+  let ok = false;
+  let error = '';
+
+  try {
+    const res = await fetch(targetUrl, {
+      method: 'GET',
+      headers: { 'User-Agent': 'BDVAuto-KeepAlive/1.0', 'Cache-Control': 'no-cache' },
+      signal: ctl.signal,
+    });
+    status = res.status;
+    ok = res.ok;
+    if (!ok) error = 'HTTP ' + status;
+  } catch (e) {
+    error = e && e.name === 'AbortError' ? 'Timeout (10 s)' : String((e && e.message) || 'Error de red');
+  } finally {
+    clearTimeout(t);
+  }
+
+  const ms = Math.max(1, Date.now() - inicio);
+  keepAliveRuntime.lastPingTs = Date.now();
+  keepAliveRuntime.lastStatus = status;
+  keepAliveRuntime.lastLatencyMs = ms;
+  keepAliveRuntime.lastError = error;
+  if (ok) keepAliveRuntime.okCount += 1;
+  else keepAliveRuntime.failCount += 1;
+
+  keepAliveRuntime.history.unshift({
+    ts: keepAliveRuntime.lastPingTs,
+    source: origen,
+    ok,
+    status,
+    ms,
+    error,
+  });
+  if (keepAliveRuntime.history.length > 30) keepAliveRuntime.history.length = 30;
+  return { ok, status, ms, error };
+}
+
+function reprogramarKeepAlive() {
+  if (kaTimer) {
+    clearInterval(kaTimer);
+    kaTimer = null;
+  }
+  const cfg = state.keepAlive || { enabled: false, intervalMin: 10, url: '' };
+  if (!cfg.enabled) {
+    keepAliveRuntime.nextPingAt = 0;
+    return;
+  }
+  const intervalMin = Math.max(1, Math.min(14, Number(cfg.intervalMin) || 10));
+  const intervalMs = intervalMin * 60 * 1000;
+  keepAliveRuntime.nextPingAt = Date.now() + intervalMs;
+
+  kaTimer = setInterval(() => {
+    keepAliveRuntime.nextPingAt = Date.now() + intervalMs;
+    ejecutarKeepAlivePing('server').catch(() => {});
+  }, intervalMs);
+  if (kaTimer.unref) kaTimer.unref();
+}
 
 function limpiarDeviceId(raw) {
   const id = String(raw || '').trim();
@@ -213,6 +332,13 @@ function normalizarDispositivos() {
   } else {
     if (state.bcv.fechaActualizacion === undefined) state.bcv.fechaActualizacion = '';
     if (!BCV_ENDPOINTS[state.bcv.source]) state.bcv.source = state.bcvSource;
+  }
+  if (!state.keepAlive || typeof state.keepAlive !== 'object') {
+    state.keepAlive = { enabled: false, intervalMin: 10, url: '' };
+  } else {
+    state.keepAlive.enabled = !!state.keepAlive.enabled;
+    state.keepAlive.intervalMin = Math.max(1, Math.min(14, Number(state.keepAlive.intervalMin) || 10));
+    state.keepAlive.url = limpiarUrlBase(state.keepAlive.url);
   }
 
   const seenFolderIds = new Set();
@@ -402,7 +528,6 @@ async function upstashCmd(comando) {
   }
 }
 
-// Colas de escritura incremental (evitan escribir en cada heartbeat)
 const dirtyDevices = new Set();
 const deletedDevices = new Set();
 const heartbeatDevices = new Set();
@@ -484,6 +609,7 @@ function serializarEstadoSinLogs() {
     manualRate: state.manualRate,
     bcvSource: state.bcvSource,
     bcv: state.bcv,
+    keepAlive: state.keepAlive,
   });
 }
 
@@ -505,6 +631,10 @@ function construirSentenciasConfig() {
     {
       sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
       args: ['compraStats', JSON.stringify(state.compraStats || { ok: 0, fail: 0, totalUsd: 0 }), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['keepAlive', JSON.stringify(state.keepAlive || { enabled: false, intervalMin: 10, url: '' }), now],
     },
   ];
 }
@@ -764,6 +894,9 @@ async function cargarDesdeTurso() {
   }
   if (cfgMap.compraStats) {
     try { state.compraStats = Object.assign(state.compraStats, JSON.parse(cfgMap.compraStats)); } catch (_) {}
+  }
+  if (cfgMap.keepAlive) {
+    try { state.keepAlive = Object.assign(state.keepAlive, JSON.parse(cfgMap.keepAlive)); } catch (_) {}
   }
 
   state.folders = folderRows.map((r) => ({
@@ -1046,6 +1179,7 @@ function agregarLog(device, lineas) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const ruta = u.pathname;
+  registrarBaseDesdeReq(req);
 
   try {
     // ----------------------- Endpoints de la APP ---------------------------
@@ -1053,6 +1187,7 @@ const server = http.createServer(async (req, res) => {
       return enviarJson(res, 200, {
         status: 'ok',
         ts: Date.now(),
+        uptimeSec: Math.floor(process.uptime()),
         db: USE_TURSO && tursoReady ? 'turso' : (USE_UPSTASH ? 'upstash' : 'local'),
       });
     }
@@ -1342,7 +1477,43 @@ const server = http.createServer(async (req, res) => {
           bcvSource: state.bcvSource || 'dolares_oficial',
           apk: leerMetaApk(),
           autoApprove: AUTO_APPROVE,
+          keepAlive: obtenerResumenKeepAlive(),
+          serverInfo: {
+            uptimeSec: Math.floor(process.uptime()),
+            memMb: Math.round((process.memoryUsage().rss / 1048576) * 10) / 10,
+            db: USE_TURSO && tursoReady ? 'turso' : (USE_UPSTASH ? 'upstash' : 'local'),
+          },
         }, req);
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/keepalive') {
+        const j = (await leerJson(req, 4096)) || {};
+        if (j.pingNow) {
+          const resultado = await ejecutarKeepAlivePing('manual');
+          return enviarJson(res, 200, { ok: true, resultado, keepAlive: obtenerResumenKeepAlive() });
+        }
+
+        if (j.enabled !== undefined) state.keepAlive.enabled = !!j.enabled;
+        if (j.intervalMin !== undefined) {
+          const mins = parseInt(j.intervalMin, 10);
+          state.keepAlive.intervalMin = isFinite(mins) ? Math.max(1, Math.min(14, mins)) : 10;
+        }
+        if (j.url !== undefined) {
+          const rawUrl = String(j.url || '').trim();
+          if (rawUrl && !limpiarUrlBase(rawUrl)) {
+            return enviarJson(res, 400, { error: 'La URL debe empezar por https:// (ej: https://bdv-auto-manager.onrender.com)' });
+          }
+          state.keepAlive.url = limpiarUrlBase(rawUrl);
+        }
+
+        reprogramarKeepAlive();
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', {
+          info: state.keepAlive.enabled
+            ? `Keep-Alive activado (cada ${state.keepAlive.intervalMin} min → ${obtenerUrlKeepAlive()})`
+            : 'Keep-Alive del servidor desactivado',
+        }, 'sistema');
+        return enviarJson(res, 200, { ok: true, keepAlive: obtenerResumenKeepAlive() });
       }
 
       if (req.method === 'POST' && ruta === '/panel/api/folders') {
@@ -1619,6 +1790,7 @@ if (hbTimer.unref) hbTimer.unref();
 
 async function apagarLimpio() {
   clearInterval(hbTimer);
+  if (kaTimer) clearInterval(kaTimer);
   try { await guardarAhora(true); } catch (_) {}
   process.exit(0);
 }
@@ -1626,6 +1798,7 @@ process.on('SIGTERM', apagarLimpio);
 process.on('SIGINT', apagarLimpio);
 
 cargarEstado().then(() => {
+  reprogramarKeepAlive();
   server.listen(PORT, () => {
     const modoDb = USE_TURSO && tursoReady
       ? 'Turso SQLite (tablas por fila)'
@@ -1633,6 +1806,10 @@ cargarEstado().then(() => {
     console.log('BDV Auto — Host Manager escuchando en el puerto', PORT);
     console.log('Panel: http://localhost:' + PORT + '/');
     console.log('Persistencia:', modoDb);
+    console.log(
+      'Keep-Alive:',
+      state.keepAlive.enabled ? `ACTIVO (cada ${state.keepAlive.intervalMin} min)` : 'inactivo'
+    );
     console.log(
       'Contrasena del manager:',
       MANAGER_PASSWORD === 'bdv-manager-2026'
