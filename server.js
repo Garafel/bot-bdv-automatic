@@ -19,6 +19,7 @@ const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
 const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
+const MATRIX_PASSWORD = process.env.MATRIX_PASSWORD || 'matriz-2026'; // clave de la Matriz (superadmin)
 const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true';
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -55,6 +56,8 @@ const BCV_ENDPOINTS = {
 // ---------------------------------------------------------------------------
 let state = {
   devices: {},
+  admins: {},        // adminId -> {id, nombre, claveHash, activo, claveActiva, creadoEn, revocadoEn}
+  invitaciones: {},  // code -> {code, adminId, usos, usados, creadoEn, expiraEn, revocada}
   folders: [],
   eventos: [],
   compras: [],
@@ -289,6 +292,70 @@ function esCompraExitosa(status) {
   return /(ok|exit|exito|success|complet|aprobad|comprad|realizad)/.test(s);
 }
 
+// ---------------------------------------------------------------------------
+// Multi-admin: Matriz -> Admins -> Dispositivos (registro por invitacion)
+// ---------------------------------------------------------------------------
+function sha256hex(texto) {
+   return crypto.createHash('sha256').update(String(texto || '')).digest('hex');
+}
+
+function clavesIguales(a, b) {
+   const ha = crypto.createHash('sha256').update(String(a || '')).digest();
+   const hb = crypto.createHash('sha256').update(String(b || '')).digest();
+   try { return crypto.timingSafeEqual(ha, hb); } catch (_) { return false; }
+}
+
+function claveHashIguales(clavePlano, hashHex) {
+   const h1 = crypto.createHash('sha256').update(String(clavePlano || '')).digest();
+   const h2 = Buffer.from(String(hashHex || ''), 'hex');
+   if (h2.length !== h1.length) return false;
+   try { return crypto.timingSafeEqual(h1, h2); } catch (_) { return false; }
+}
+
+function nombreAdmin(adminId) {
+   const a = state.admins && state.admins[adminId];
+   return a ? a.nombre : 'admin';
+}
+
+function adminOk(adminId) {
+   // Dispositivo sin admin asignado no depende de ningun admin (compatible con historico).
+   if (!adminId) return true;
+   const a = state.admins && state.admins[adminId];
+   return !!(a && a.activo && a.claveActiva);
+}
+
+function fechaCaracas(ts) {
+   try {
+     return new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+   } catch (_) {
+     return new Date(ts).toISOString().slice(0, 10);
+   }
+}
+
+// Resumen diario de sesiones por dispositivo (max 30 dias retenidos).
+function registrarActividad(dev) {
+   if (!dev) return;
+   const ahora = Date.now();
+   const hoy = fechaCaracas(ahora);
+   if (!Array.isArray(dev.sesHist)) dev.sesHist = [];
+   let s = dev.sesHist.length ? dev.sesHist[dev.sesHist.length - 1] : null;
+   if (!s || s.fecha !== hoy) {
+     while (dev.sesHist.length >= 30) dev.sesHist.shift();
+     dev.sesHist.push({ fecha: hoy, primera: ahora, ultima: ahora, sesiones: 1 });
+     marcarDispositivoSucio(dev.id, true);
+   } else {
+     if (ahora - Number(s.ultima || 0) > HEARTBEAT_MS) {
+       s.sesiones = (Number(s.sesiones) || 1) + 1;
+       marcarDispositivoSucio(dev.id, true);
+     }
+     s.ultima = ahora;
+   }
+}
+
+function dispositivosDeAdmin(adminId) {
+   return Object.values(state.devices).filter((d) => d.adminId === adminId);
+}
+
 function nombreVisible(dev) {
   if (!dev) return '';
   return dev.alias
@@ -322,6 +389,8 @@ function normalizarDispositivos() {
   if (!Array.isArray(state.eventos)) state.eventos = [];
   if (!Array.isArray(state.compras)) state.compras = [];
   if (!Array.isArray(state.folders)) state.folders = [];
+  if (!state.admins || typeof state.admins !== 'object') state.admins = {};
+  if (!state.invitaciones || typeof state.invitaciones !== 'object') state.invitaciones = {};
   if (!state.compraStats || typeof state.compraStats !== 'object') {
     state.compraStats = { ok: 0, fail: 0, totalUsd: 0 };
   }
@@ -358,6 +427,27 @@ function normalizarDispositivos() {
     });
 
   let huboMigracionInterna = false;
+  for (const admId of Object.keys(state.admins)) {
+    const a = state.admins[admId];
+    if (!a || typeof a !== 'object' || !String(a.id || '').trim()) { delete state.admins[admId]; continue; }
+    a.id = String(a.id).trim();
+    a.nombre = String(a.nombre || '').trim().slice(0, 40) || 'admin';
+    a.claveHash = String(a.claveHash || '');
+    a.activo = a.activo !== false;
+    a.claveActiva = a.claveActiva !== false;
+    a.creadoEn = Number(a.creadoEn) || Date.now();
+    if (a.revocadoEn === undefined) a.revocadoEn = 0;
+  }
+  for (const code of Object.keys(state.invitaciones)) {
+    const inv = state.invitaciones[code];
+    if (!inv || typeof inv !== 'object' || !state.admins[inv.adminId]) { delete state.invitaciones[code]; continue; }
+    inv.code = code;
+    inv.usos = Math.max(1, Math.min(500, Number(inv.usos) || 5));
+    inv.usados = Math.max(0, Number(inv.usados) || 0);
+    inv.creadoEn = Number(inv.creadoEn) || Date.now();
+    inv.expiraEn = Number(inv.expiraEn) || 0; // 0 = sin caducidad
+    inv.revocada = !!inv.revocada;
+  }
   for (const id of Object.keys(state.devices)) {
     if (!id.trim()) {
       delete state.devices[id];
@@ -397,6 +487,8 @@ function normalizarDispositivos() {
     if (dev.expiresAt === undefined) dev.expiresAt = 0;
     if (!dev.folderId || !seenFolderIds.has(dev.folderId)) dev.folderId = '';
     if (!dev.stats || typeof dev.stats !== 'object') dev.stats = { ok: 0, fail: 0, totalUsd: 0 };
+    if (dev.adminId === undefined) dev.adminId = '';
+    if (!Array.isArray(dev.sesHist)) dev.sesHist = [];
     if (!Array.isArray(dev.logs)) dev.logs = [];
     if (dev.appType === 'bdv') dev.pendingCommand = null;
   }
@@ -602,6 +694,8 @@ function serializarEstadoSinLogs() {
   }
   return JSON.stringify({
     devices: cleanDevices,
+    admins: state.admins,
+    invitaciones: state.invitaciones,
     folders: state.folders,
     eventos: state.eventos,
     compras: state.compras,
@@ -635,6 +729,14 @@ function construirSentenciasConfig() {
     {
       sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
       args: ['keepAlive', JSON.stringify(state.keepAlive || { enabled: false, intervalMin: 10, url: '' }), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['admins', JSON.stringify(state.admins || {}), now],
+    },
+    {
+      sql: 'INSERT INTO kv_config (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at',
+      args: ['invitaciones', JSON.stringify(state.invitaciones || {}), now],
     },
   ];
 }
@@ -898,6 +1000,12 @@ async function cargarDesdeTurso() {
   if (cfgMap.keepAlive) {
     try { state.keepAlive = Object.assign(state.keepAlive, JSON.parse(cfgMap.keepAlive)); } catch (_) {}
   }
+  if (cfgMap.admins) {
+    try { state.admins = JSON.parse(cfgMap.admins) || {}; } catch (_) {}
+  }
+  if (cfgMap.invitaciones) {
+    try { state.invitaciones = JSON.parse(cfgMap.invitaciones) || {}; } catch (_) {}
+  }
 
   state.folders = folderRows.map((r) => ({
     id: r.id,
@@ -1108,6 +1216,24 @@ function tokenValido(req) {
   return true;
 }
 
+// Sesiones de la consola WebView (/m/) — roles: 'matriz' | 'admin'
+const mTokens = new Map();
+
+function nuevoTokenM(role, adminId) {
+   const tok = crypto.randomBytes(24).toString('hex');
+   mTokens.set(tok, { exp: Date.now() + TOKEN_TTL_MS, role, adminId: adminId || '' });
+   return tok;
+}
+
+function mTokenInfo(req) {
+   const h = req.headers['authorization'] || '';
+   const m = h.match(/^Bearer ([a-f0-9]+)$/i);
+   if (!m) return null;
+   const info = mTokens.get(m[1]);
+   if (!info || info.exp < Date.now()) { mTokens.delete(m[1]); return null; }
+   return info;
+}
+
 // ---------------------------------------------------------------------------
 // Utilidades HTTP (con compresion gzip opcional)
 // ---------------------------------------------------------------------------
@@ -1152,12 +1278,18 @@ function enviarJson(res, codigo, obj, req) {
       'Content-Encoding': 'gzip',
       'Vary': 'Accept-Encoding',
       'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type,Authorization',
     });
     return res.end(gz);
   }
   res.writeHead(codigo, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
   });
   res.end(cuerpo);
 }
@@ -1182,6 +1314,17 @@ const server = http.createServer(async (req, res) => {
   registrarBaseDesdeReq(req);
 
   try {
+    // Preflight CORS (consola WebView empaquetada en la APK)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+        'Access-Control-Max-Age': '86400',
+      });
+      return res.end();
+    }
+
     // ----------------------- Endpoints de la APP ---------------------------
     if (req.method === 'GET' && ruta === '/health') {
       return enviarJson(res, 200, {
@@ -1209,13 +1352,17 @@ const server = http.createServer(async (req, res) => {
       dev.lastSeen = Date.now();
       if (appVersion) dev.appVersion = appVersion;
       if (appVersionCode) dev.appVersionCode = appVersionCode;
+      registrarActividad(dev);
       marcarDispositivoSucio(dev.id, cambioVersion);
 
       const vencido = estaVencido(dev);
-      const permitido = !!dev.allowed && !vencido;
-      const motivo = !dev.allowed
+      const adminPermitido = adminOk(dev.adminId);
+      const permitido = !!dev.allowed && !vencido && adminPermitido;
+      const motivo = !adminPermitido
+        ? 'Administrador suspendido por la Matriz'
+        : (!dev.allowed
         ? (dev.reason || 'Acceso revocado por el administrador')
-        : (vencido ? 'Licencia vencida. Contacta al administrador para renovar.' : '');
+        : (vencido ? 'Licencia vencida. Contacta al administrador para renovar.' : ''));
 
       const respuesta = { allowed: permitido, reason: motivo };
       if (dev.appType === 'bot' && permitido && dev.pendingCommand) {
@@ -1257,6 +1404,7 @@ const server = http.createServer(async (req, res) => {
         (nuevoCode && dev.appVersionCode !== nuevoCode);
 
       dev.lastSeen = Date.now();
+      registrarActividad(dev);
       dev.lastStatus = {
         ts: Date.now(),
         screen: String(j.screen || ''),
@@ -1330,6 +1478,11 @@ const server = http.createServer(async (req, res) => {
       state.compras.unshift(compraObj);
       if (state.compras.length > MAX_COMPRAS) state.compras.length = MAX_COMPRAS;
       pendingCompras.push(compraObj);
+      // Retencion de compras: 1 mes (lo anterior se descarta del listado)
+      const limite30d = ahora - 30 * 24 * 3600 * 1000;
+      while (state.compras.length && Number(state.compras[state.compras.length - 1].ts || 0) < limite30d) {
+        state.compras.pop();
+      }
 
       marcarDispositivoSucio(dev.id, true);
       marcarConfigSucia(true);
@@ -1462,9 +1615,19 @@ const server = http.createServer(async (req, res) => {
           delete resumen.logs;
           dispositivos[id] = resumen;
         }
-        return enviarJson(res, 200, {
-          devices: dispositivos,
-          folders: state.folders,
+          return enviarJson(res, 200, {
+            devices: dispositivos,
+            admins: Object.values(state.admins).map((a) => ({
+              id: a.id,
+              nombre: a.nombre,
+              activo: !!a.activo,
+              claveActiva: !!a.claveActiva,
+              creadoEn: a.creadoEn,
+              revocadoEn: a.revocadoEn || 0,
+              telefonos: dispositivosDeAdmin(a.id).length,
+            })),
+            invitaciones: Object.values(state.invitaciones),
+            folders: state.folders,
           heartbeatMs: HEARTBEAT_MS,
           eventos: state.eventos.slice(0, 120),
           compras: state.compras.slice(0, 200),
@@ -1770,7 +1933,428 @@ const server = http.createServer(async (req, res) => {
         return enviarJson(res, 200, { ok: true });
       }
 
+      // ------------- Matriz / Super Admin (gestion desde el SERVIDOR) -------
+      if (req.method === 'POST' && ruta === '/panel/api/madmins') {
+        const j = (await leerJson(req, 4096)) || {};
+        const nombre = String(j.nombre || '').trim().slice(0, 40);
+        const clave = String(j.clave || '').trim();
+        if (!nombre || clave.length < 4) {
+          return enviarJson(res, 400, { error: 'Nombre y clave (min 4 caracteres) obligatorios' });
+        }
+        const id = 'adm-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        state.admins[id] = { id, nombre, claveHash: sha256hex(clave), activo: true, claveActiva: true, creadoEn: Date.now(), revocadoEn: 0 };
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Admin creado: ${nombre} (${id})` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, adminId: id, nombre });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/madmin') {
+        const j = (await leerJson(req, 4096)) || {};
+        const a = state.admins[String(j.adminId || '')];
+        if (!a) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        a.activo = !!j.activo;
+        a.revocadoEn = a.activo ? 0 : Date.now();
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Admin ${a.activo ? 'ACTIVADO' : 'SUSPENDIDO'}: ${a.nombre}` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/madmin-clave') {
+        const j = (await leerJson(req, 4096)) || {};
+        const a = state.admins[String(j.adminId || '')];
+        if (!a) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        const accion = String(j.accion || '');
+        if (accion === 'revocar') {
+          a.claveActiva = false;
+          a.activo = false;
+          a.revocadoEn = Date.now();
+          marcarConfigSucia(true);
+          agregarEvento('sistema', '', { info: `[Matriz/Servidor] Clave de admin REVOCADA: ${a.nombre} (sus telefonos quedan bloqueados)` }, 'sistema');
+          return enviarJson(res, 200, { ok: true });
+        }
+        if (accion === 'reemitir') {
+          const clave = String(j.clave || '').trim();
+          if (clave.length < 4) return enviarJson(res, 400, { error: 'Clave nueva muy corta (min 4)' });
+          a.claveHash = sha256hex(clave);
+          a.claveActiva = true;
+          a.activo = true;
+          a.revocadoEn = 0;
+          marcarConfigSucia(true);
+          agregarEvento('sistema', '', { info: `[Matriz/Servidor] Clave de admin REEMITIDA: ${a.nombre}` }, 'sistema');
+          return enviarJson(res, 200, { ok: true });
+        }
+        return enviarJson(res, 400, { error: 'accion invalida' });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/invitar') {
+        const j = (await leerJson(req, 4096)) || {};
+        const adminId = String(j.adminId || '');
+        if (!state.admins[adminId]) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        const usos = Math.max(1, Math.min(500, parseInt(j.usos, 10) || 5));
+        let expiraHoras = parseInt(j.expiraHoras, 10);
+        if (!isFinite(expiraHoras)) expiraHoras = 168;
+        expiraHoras = Math.max(0, Math.min(24 * 365, expiraHoras));
+        let code = 'inv-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        const customCode = String(j.code || '').trim();
+        if (customCode) {
+          if (!/^[A-Za-z0-9\-_]{4,40}$/.test(customCode)) {
+            return enviarJson(res, 400, { error: 'La clave debe tener entre 4 y 40 caracteres (letras, numeros, guion o guion bajo)' });
+          }
+          if (state.invitaciones[customCode]) {
+            return enviarJson(res, 409, { error: 'Esa clave ya existe; revocala antes o elige otra' });
+          }
+          code = customCode;
+        }
+        state.invitaciones[code] = {
+          code, adminId, usos, usados: 0,
+          creadoEn: Date.now(),
+          expiraEn: expiraHoras > 0 ? Date.now() + expiraHoras * 3600 * 1000 : 0,
+          revocada: false,
+        };
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Invitacion creada para ${nombreAdmin(adminId)}: ${code} (${usos} usos, ${expiraHoras > 0 ? expiraHoras + 'h' : 'sin caducidad'})` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, code, usos, expiraHoras });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/invitar-revocar') {
+        const j = (await leerJson(req, 4096)) || {};
+        const inv = state.invitaciones[String(j.code || '')];
+        if (!inv) return enviarJson(res, 404, { error: 'Invitacion no encontrada' });
+        inv.revocada = true;
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Invitacion revocada: ${inv.code}` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/asignar') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        const adminId = String(j.adminId || '');
+        if (!state.admins[adminId]) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        dev.adminId = adminId;
+        marcarDispositivoSucio(dev.id, true);
+        agregarEvento('dispositivo', dev.id, { info: `[Matriz/Servidor] Asignado a ${nombreAdmin(adminId)}` }, dev.appType);
+        return enviarJson(res, 200, { ok: true });
+      }
+
       return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
+    }
+
+    // ---------------- Registro por invitacion (APK) ------------------------
+    if (req.method === 'POST' && ruta === '/api/register') {
+      const j = (await leerJson(req, 4096)) || {};
+      const deviceId = limpiarDeviceId(j.deviceId);
+      const code = String(j.code || '').trim();
+      if (!deviceId || !code) return enviarJson(res, 400, { error: 'deviceId o codigo de invitacion faltante' });
+
+      const inv = state.invitaciones[code];
+      const ahora = Date.now();
+      if (!inv || inv.revocada || inv.usados >= inv.usos || (inv.expiraEn > 0 && ahora > inv.expiraEn)) {
+        return enviarJson(res, 400, { error: 'Invitacion invalida, agotada o vencida' });
+      }
+
+      const dev = getDevice(deviceId, true, { appType: 'bot' });
+      if (!dev) return enviarJson(res, 429, { error: 'Limite de dispositivos alcanzado' });
+
+      const adminPrev = dev.adminId || '';
+      dev.adminId = inv.adminId;
+      dev.allowed = true;
+      dev.reason = '';
+      inv.usados += 1;
+      registrarActividad(dev);
+      marcarDispositivoSucio(dev.id, true);
+      marcarConfigSucia(true);
+      agregarEvento('dispositivo', dev.id, {
+        info: `Registrado con invitacion de ${nombreAdmin(inv.adminId)}${adminPrev && adminPrev !== inv.adminId ? ' (reasignado)' : ''}`,
+      }, 'bot');
+      return enviarJson(res, 200, { ok: true, admin: nombreAdmin(inv.adminId), adminId: inv.adminId });
+    }
+
+    // ---------------- Consola Admin / Matriz (WebView APK) ------------------
+    if (req.method === 'POST' && ruta === '/m/api/login') {
+      const ip = obtenerIp(req);
+      if (estaBloqueadoLogin(ip)) {
+        return enviarJson(res, 429, { error: 'Demasiados intentos fallidos. Intenta nuevamente en 15 minutos.' });
+      }
+      const j = (await leerJson(req, 4096)) || {};
+      const clave = String((j && j.clave) || '');
+      if (!clave) { registrarFalloLogin(ip); return enviarJson(res, 401, { error: 'Clave incorrecta' }); }
+
+      if (clavesIguales(clave, MATRIX_PASSWORD)) {
+        loginIntentos.delete(ip);
+        return enviarJson(res, 200, { token: nuevoTokenM('matriz', ''), role: 'matriz', nombre: 'Matriz' });
+      }
+
+      for (const adminId of Object.keys(state.admins)) {
+        const a = state.admins[adminId];
+        if (a.activo && a.claveActiva && a.claveHash && claveHashIguales(clave, a.claveHash)) {
+          loginIntentos.delete(ip);
+          return enviarJson(res, 200, { token: nuevoTokenM('admin', adminId), role: 'admin', nombre: a.nombre, adminId });
+        }
+      }
+      registrarFalloLogin(ip);
+      return enviarJson(res, 401, { error: 'Clave incorrecta' });
+    }
+
+    if (req.method === 'POST' && ruta === '/m/api/logout') {
+      const h = req.headers['authorization'] || '';
+      const m = h.match(/^Bearer ([a-f0-9]+)$/i);
+      if (m) mTokens.delete(m[1]);
+      return enviarJson(res, 200, { ok: true });
+    }
+
+    if (ruta.startsWith('/m/')) {
+      const auth = mTokenInfo(req);
+      if (!auth) return enviarJson(res, 401, { error: 'No autorizado' });
+      const esMatriz = auth.role === 'matriz';
+
+      // ---- Estado (filtrado por rol) ----
+      if (req.method === 'GET' && ruta === '/m/api/state') {
+        const ahora = Date.now();
+        const tasa = await obtenerTasaBcv();
+        const resumenDev = (d) => {
+          const vencido = estaVencido(d, ahora);
+          const aOk = adminOk(d.adminId);
+          const copia = Object.assign({}, d, {
+            reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
+            sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
+            expired: vencido,
+            adminOk: aOk,
+            adminNombre: d.adminId ? nombreAdmin(d.adminId) : '',
+            effectiveAllowed: !!d.allowed && !vencido && aOk,
+          });
+          delete copia.logs;
+          return copia;
+        };
+
+        if (esMatriz) {
+          const admins = Object.values(state.admins).map((a) => ({
+            id: a.id,
+            nombre: a.nombre,
+            activo: !!a.activo,
+            claveActiva: !!a.claveActiva,
+            creadoEn: a.creadoEn,
+            revocadoEn: a.revocadoEn || 0,
+            telefonos: dispositivosDeAdmin(a.id).length,
+          }));
+          const devices = {};
+          for (const id of Object.keys(state.devices)) devices[id] = resumenDev(state.devices[id]);
+          return enviarJson(res, 200, {
+            role: 'matriz',
+            admins,
+            devices,
+            invitaciones: Object.values(state.invitaciones),
+            compras: state.compras.slice(0, 100),
+            compraStats: state.compraStats,
+            eventos: state.eventos.slice(0, 80),
+            bcv: tasa,
+            heartbeatMs: HEARTBEAT_MS,
+          }, req);
+        }
+
+        const admin = state.admins[auth.adminId];
+        if (!admin) return enviarJson(res, 401, { error: 'Admin inexistente' });
+        const devices = {};
+        for (const d of dispositivosDeAdmin(auth.adminId)) devices[d.id] = resumenDev(d);
+        const idsAdmin = new Set(Object.keys(devices));
+        return enviarJson(res, 200, {
+          role: 'admin',
+          nombre: admin.nombre,
+          adminId: admin.id,
+          adminActivo: !!(admin.activo && admin.claveActiva),
+          devices,
+          invitaciones: Object.values(state.invitaciones).filter((i) => i.adminId === auth.adminId),
+          compras: state.compras.filter((c) => idsAdmin.has(c.deviceId)).slice(0, 100),
+          eventos: state.eventos.filter((e) => idsAdmin.has(e.deviceId)).slice(0, 60),
+          bcv: tasa,
+          heartbeatMs: HEARTBEAT_MS,
+        }, req);
+      }
+
+      // ---- Crear admin (Matriz) ----
+      if (req.method === 'POST' && ruta === '/m/api/madmins') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Solo la Matriz' });
+        const j = (await leerJson(req, 4096)) || {};
+        const nombre = String(j.nombre || '').trim().slice(0, 40);
+        const clave = String(j.clave || '').trim();
+        if (!nombre || clave.length < 4) {
+          return enviarJson(res, 400, { error: 'Nombre y clave (min 4 caracteres) obligatorios' });
+        }
+        const id = 'adm-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        state.admins[id] = { id, nombre, claveHash: sha256hex(clave), activo: true, claveActiva: true, creadoEn: Date.now(), revocadoEn: 0 };
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `Admin creado: ${nombre} (${id})` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, adminId: id, nombre });
+      }
+
+      // ---- Activar / suspender admin (Matriz; suspender bloquea sus telefonos) ----
+      if (req.method === 'POST' && ruta === '/m/api/madmin') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Solo la Matriz' });
+        const j = (await leerJson(req, 4096)) || {};
+        const a = state.admins[String(j.adminId || '')];
+        if (!a) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        a.activo = !!j.activo;
+        a.revocadoEn = a.activo ? 0 : Date.now();
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `Admin ${a.activo ? 'ACTIVADO' : 'SUSPENDIDO'}: ${a.nombre}` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      // ---- Revocar / reemitir clave de admin (Matriz). Revocar TAMBIEN bloquea sus telefonos. ----
+      if (req.method === 'POST' && ruta === '/m/api/madmin-clave') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Solo la Matriz' });
+        const j = (await leerJson(req, 4096)) || {};
+        const a = state.admins[String(j.adminId || '')];
+        if (!a) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        const accion = String(j.accion || '');
+        if (accion === 'revocar') {
+          a.claveActiva = false;
+          a.activo = false;
+          a.revocadoEn = Date.now();
+          marcarConfigSucia(true);
+          agregarEvento('sistema', '', { info: `Clave de admin REVOCADA: ${a.nombre} (sus telefonos quedan bloqueados)` }, 'sistema');
+          return enviarJson(res, 200, { ok: true });
+        }
+        if (accion === 'reemitir') {
+          const clave = String(j.clave || '').trim();
+          if (clave.length < 4) return enviarJson(res, 400, { error: 'Clave nueva muy corta (min 4)' });
+          a.claveHash = sha256hex(clave);
+          a.claveActiva = true;
+          a.activo = true;
+          a.revocadoEn = 0;
+          marcarConfigSucia(true);
+          agregarEvento('sistema', '', { info: `Clave de admin REEMITIDA: ${a.nombre}` }, 'sistema');
+          return enviarJson(res, 200, { ok: true });
+        }
+        return enviarJson(res, 400, { error: 'accion invalida' });
+      }
+
+      // ---- Activar/revocar usuario (Matriz: cualquiera; Admin: solo suyos) ----
+      if (req.method === 'POST' && ruta === '/m/api/usuario') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (!esMatriz && dev.adminId !== auth.adminId) {
+          return enviarJson(res, 403, { error: 'No es tu dispositivo' });
+        }
+        dev.allowed = !!j.allowed;
+        dev.reason = dev.allowed ? '' : String(j.reason || 'Revocado por el administrador');
+        marcarDispositivoSucio(dev.id, true);
+        agregarEvento('dispositivo', dev.id, { info: dev.allowed ? 'Usuario ACTIVADO' : 'Usuario REVOCADO: ' + dev.reason }, dev.appType);
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      // ---- Activacion masiva (Admin: todos sus telefonos) ----
+      if (req.method === 'POST' && ruta === '/m/api/masiva') {
+        if (esMatriz) return enviarJson(res, 400, { error: 'La Matriz opera por usuario o por admin' });
+        const j = (await leerJson(req, 4096)) || {};
+        const activar = !!j.activar;
+        let count = 0;
+        for (const d of dispositivosDeAdmin(auth.adminId)) {
+          d.allowed = activar;
+          d.reason = activar ? '' : 'Revocado masivamente por el admin';
+          marcarDispositivoSucio(d.id, true);
+          count += 1;
+        }
+        const admin = state.admins[auth.adminId];
+        agregarEvento('sistema', '', { info: `Admin ${admin ? admin.nombre : ''}: ${activar ? 'ACTIVACION' : 'REVOCACION'} masiva sobre ${count} telefono(s)` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, count });
+      }
+
+      // ---- Comandos (Admin: suyos; Matriz: cualquiera) ----
+      if (req.method === 'POST' && ruta === '/m/api/comando') {
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        const cmd = String(j.command || '').toUpperCase();
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (!esMatriz && dev.adminId !== auth.adminId) {
+          return enviarJson(res, 403, { error: 'No es tu dispositivo' });
+        }
+        if (dev.appType === 'bdv') return enviarJson(res, 400, { error: 'BDV Mod no admite comandos' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        }
+        let monto = Number(j.monto) || 0;
+        if (monto < 0) monto = 0;
+        if (monto > 500) monto = 500;
+        dev.pendingCommand = { command: cmd, monto, commandId: 'mc-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+        marcarDispositivoSucio(dev.id, true);
+        agregarEvento('comando', dev.id, { command: cmd, monto, info: esMatriz ? 'Orden de la Matriz' : 'Orden del admin' }, 'bot');
+        return enviarJson(res, 200, { ok: true, entregara: 'en el siguiente poll (~4 s)' });
+      }
+
+      // ---- Invitaciones (Admin crea las suyas; Matriz para cualquier admin) ----
+      if (req.method === 'POST' && ruta === '/m/api/invitar') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Las claves se establecen desde el servidor (Matriz)' });
+        const j = (await leerJson(req, 4096)) || {};
+        const adminId = esMatriz ? String(j.adminId || '') : auth.adminId;
+        if (!state.admins[adminId]) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        const usos = Math.max(1, Math.min(500, parseInt(j.usos, 10) || 5));
+        let expiraHoras = parseInt(j.expiraHoras, 10);
+        if (!isFinite(expiraHoras)) expiraHoras = 168;
+        expiraHoras = Math.max(0, Math.min(24 * 365, expiraHoras)); // 0 = sin caducidad
+        let code = 'inv-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        const customCode = String(j.code || '').trim();
+        if (customCode) {
+          if (!/^[A-Za-z0-9\-_]{4,40}$/.test(customCode)) {
+            return enviarJson(res, 400, { error: 'La clave debe tener entre 4 y 40 caracteres (letras, numeros, guion o guion bajo)' });
+          }
+          if (state.invitaciones[customCode]) {
+            return enviarJson(res, 409, { error: 'Esa clave ya existe; revocala antes o elige otra' });
+          }
+          code = customCode;
+        }
+        state.invitaciones[code] = {
+          code, adminId, usos, usados: 0,
+          creadoEn: Date.now(),
+          expiraEn: expiraHoras > 0 ? Date.now() + expiraHoras * 3600 * 1000 : 0,
+          revocada: false,
+        };
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `Invitacion creada por ${esMatriz ? 'Matriz' : nombreAdmin(adminId)}: ${code} (${usos} usos, ${expiraHoras > 0 ? expiraHoras + 'h' : 'sin caducidad'})` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, code, usos, expiraHoras });
+      }
+
+      if (req.method === 'POST' && ruta === '/m/api/invitar-revocar') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Las claves se gestionan desde el servidor (Matriz)' });
+        const j = (await leerJson(req, 4096)) || {};
+        const inv = state.invitaciones[String(j.code || '')];
+        if (!inv) return enviarJson(res, 404, { error: 'Invitacion no encontrada' });
+        if (!esMatriz && inv.adminId !== auth.adminId) {
+          return enviarJson(res, 403, { error: 'No es tu invitacion' });
+        }
+        inv.revocada = true;
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `Invitacion revocada: ${inv.code}` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      // ---- Asignar dispositivo sin admin (Matriz) ----
+      if (req.method === 'POST' && ruta === '/m/api/asignar') {
+        if (!esMatriz) return enviarJson(res, 403, { error: 'Solo la Matriz' });
+        const j = (await leerJson(req, 8192)) || {};
+        const dev = state.devices[limpiarDeviceId(j.deviceId)];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        const adminId = String(j.adminId || '');
+        if (!state.admins[adminId]) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        dev.adminId = adminId;
+        marcarDispositivoSucio(dev.id, true);
+        agregarEvento('dispositivo', dev.id, { info: `Asignado a ${nombreAdmin(adminId)}` }, dev.appType);
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      // ---- Sesiones diarias de un dispositivo ----
+      if (req.method === 'GET' && ruta === '/m/api/sesiones') {
+        const dev = state.devices[limpiarDeviceId(u.searchParams.get('deviceId'))];
+        if (!dev) return enviarJson(res, 404, { error: 'Dispositivo no encontrado' });
+        if (!esMatriz && dev.adminId !== auth.adminId) {
+          return enviarJson(res, 403, { error: 'No es tu dispositivo' });
+        }
+        return enviarJson(res, 200, { sesiones: (dev.sesHist || []).slice(-30) }, req);
+      }
+
+      return enviarJson(res, 404, { error: 'Ruta de consola desconocida' });
     }
 
     return enviarJson(res, 404, { error: 'No encontrado' });
