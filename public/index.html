@@ -112,6 +112,7 @@
     <button class="nav-btn" data-tab="logs">📜 Logs</button>
     <button class="nav-btn" data-tab="keepalive">🟢 Keep-Alive <span class="nav-count" id="nav-ka-badge">OFF</span></button>
     <button class="nav-btn" data-tab="config">⚙️ Tasa y OTA</button>
+    <button class="nav-btn" data-tab="matriz">👑 Matriz</button>
     <div class="sidebar-foot">
       <div class="sync-pill"><span class="dot-live" id="sync-dot"></span> <span id="sync-text">Sync cada 5 s</span></div>
       <button class="btn-ghost btn-sm" style="width:100%" id="btn-sound">🔕 Sonido: OFF</button>
@@ -266,6 +267,33 @@
           </div>
         </div>
       </section>
+
+      <section id="tab-matriz" class="tab-view hidden" style="display:grid;gap:14px">
+        <div class="grid2">
+          <div class="card">
+            <div class="card-title"><span>🛡️ Administradores</span><span class="badge b-mut" id="mz-admin-count">0</span></div>
+            <p class="card-desc">La Matriz crea a los admins y les asigna su clave. Desde aquí puedes <b>cambiar la clave de cualquier admin cuando quieras</b>. Revocar la clave también bloquea sus teléfonos; cambiarla los reactiva.</p>
+            <div class="form-grid">
+              <div><label class="fld" for="mz-nadm-nombre">Nombre del admin</label><input type="text" id="mz-nadm-nombre" maxlength="40" placeholder="Ej: Gonzalo"></div>
+              <div><label class="fld" for="mz-nadm-clave">Clave (mín. 4)</label><input type="text" id="mz-nadm-clave" placeholder="Ej: MiClave123"></div>
+            </div>
+            <div class="row"><button class="btn-primary" id="btn-mz-nadm">➕ Crear administrador</button></div>
+            <div class="tbl-wrap" id="mz-admins-wrap"><div class="empty">Sin administradores. Crea el primero.</div></div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🎟️ Claves de registro</span><span class="badge b-mut" id="mz-inv-count">0</span></div>
+            <p class="card-desc">Claves que los teléfonos ingresan <b>al iniciar la app</b>. Solo se establecen aquí (servidor). Para cambiar una clave: crea la nueva y revoca la anterior. Los teléfonos ya registrados no vuelven a pedirla.</p>
+            <div class="form-grid">
+              <div><label class="fld" for="mz-inv-admin">Admin dueño</label><select id="mz-inv-admin"></select></div>
+              <div><label class="fld" for="mz-inv-code">Clave personalizada</label><input type="text" id="mz-inv-code" maxlength="40" placeholder="Ej: Caribe12"></div>
+              <div><label class="fld" for="mz-inv-usos">Usos</label><input type="number" id="mz-inv-usos" value="50" min="1" max="500"></div>
+              <div><label class="fld" for="mz-inv-horas">Horas (0 = nunca)</label><input type="number" id="mz-inv-horas" value="0" min="0" max="8760"></div>
+            </div>
+            <div class="row"><button class="btn-warn" id="btn-mz-inv">➕ Crear clave de registro</button></div>
+            <div class="tbl-wrap" id="mz-inv-wrap"><div class="empty">Sin claves de registro.</div></div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -316,7 +344,7 @@ let pendingRevokeId = '', pendingDeleteId = '', pendingEditId = '', editingFolde
 let brKaTimer = null, brKaCount = 0, brKaLastMs = 0, wakeLockRef = null;
 const brKaHistory = [], montosGuardados = {}, lastHtml = { bot: '', bdv: '' };
 
-const TAB_TITLES = { bot: '🤖 Bot Auto', bdv: '🏦 BDV Mod', compras: '💰 Compras', eventos: '🧾 Eventos', logs: '📜 Logs', keepalive: '🟢 Keep-Alive (Render)', config: '⚙️ Tasa y OTA' };
+const TAB_TITLES = { bot: '🤖 Bot Auto', bdv: '🏦 BDV Mod', compras: '💰 Compras', eventos: '🧾 Eventos', logs: '📜 Logs', keepalive: '🟢 Keep-Alive (Render)', config: '⚙️ Tasa y OTA', matriz: '👑 Matriz · Super Admin' };
 const BCV_LABELS = { dolares_oficial: 'USD hoy', dolares_ultimo: 'USD últ.', euros_oficial: 'EUR hoy', euros_ultimo: 'EUR últ.' };
 
 const h = x => Object.assign({ Authorization: 'Bearer ' + token }, x || {});
@@ -503,6 +531,8 @@ function renderTabActual(s) {
     $('cfg-apk-status').textContent = s.apk ? 'v' + (s.apk.versionName || s.apk.versionCode) : 'Sin APK';
     $('cfg-apk-status').className = 'badge ' + (s.apk ? 'b-ok' : 'b-mut');
     $('cfg-apk-meta').textContent = s.apk ? `Publicada: ${s.apk.filename} · v${s.apk.versionName || s.apk.versionCode} (${(s.apk.size / 1024).toFixed(0)} KB) · ${hace(s.apk.uploadedAt)}` : 'No hay ninguna APK publicada actualmente.';
+  } else if (activeTab === 'matriz') {
+    pintarMatriz(s);
   }
 }
 
@@ -599,6 +629,37 @@ function pintarEventos(eventos, devs) {
     const desc = e.tipo === 'compra' ? `${who}: ${e.data.status || ''} ${e.data.monto ? e.data.monto + ' USD' : ''} ${e.data.operacion || ''} ${e.data.detalles || ''}`.trim() : (e.tipo === 'comando' ? `${who}: ${e.data.command} ${e.data.monto ? e.data.monto + ' USD' : ''} — ${e.data.info}` : `${who}: ${e.data.info || ''}`);
     return `<div class="ev"><time>${new Date(e.ts).toLocaleString('es-VE')}</time><span class="ev-src src-${esc(src)}">${esc(mSrc[src] || src)}</span><span class="ev-tag t-${esc(e.tipo)}">${esc(mTipo[e.tipo] || e.tipo)}</span><div>${esc(desc)}</div></div>`;
   }).join('') : '<div class="empty">Sin eventos en esta categoría.</div>';
+}
+
+function pintarMatriz(s) {
+  const admins = s.admins || [], invs = s.invitaciones || [];
+  $('mz-admin-count').textContent = admins.length;
+  $('mz-inv-count').textContent = invs.length;
+
+  $('mz-admins-wrap').innerHTML = admins.length ? `<table class="clean"><thead><tr><th>Admin</th><th>Estado</th><th>Teléfonos</th><th>Acciones</th></tr></thead><tbody>${admins.map(a => `
+    <tr><td><b>${esc(a.nombre)}</b><div style="color:var(--mut);font-size:11.5px">${esc(a.id)} · creado ${hace(a.creadoEn)}</div></td>
+    <td><span class="badge ${a.activo ? 'b-ok' : 'b-bad'}">${a.activo ? 'ACTIVO' : 'SUSPENDIDO'}</span> <span class="badge ${a.claveActiva ? 'b-acc' : 'b-bad'}">${a.claveActiva ? 'CLAVE OK' : 'CLAVE REVOCADA'}</span></td>
+    <td><b>${a.telefonos || 0}</b></td>
+    <td><div class="row" style="gap:5px">
+      <button class="${a.activo ? 'btn-danger-ghost' : 'btn-ok'} btn-xs" data-mza="${a.activo ? 'susp' : 'act'}" data-id="${esc(a.id)}">${a.activo ? 'Suspender' : 'Activar'}</button>
+      <button class="btn-danger-ghost btn-xs" data-mza="revclave" data-id="${esc(a.id)}" data-n="${esc(a.nombre)}">Revocar clave</button>
+      <button class="btn-warn btn-xs" data-mza="reemitir" data-id="${esc(a.id)}" data-n="${esc(a.nombre)}">🔑 Cambiar clave</button>
+    </div></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin administradores. Crea el primero arriba.</div>';
+
+  const sel = $('mz-inv-admin'), cur = sel.value, sig = JSON.stringify(admins.map(a => [a.id, a.nombre]));
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = admins.length ? admins.map(a => `<option value="${esc(a.id)}">${esc(a.nombre)}</option>`).join('') : '<option value="">— crea un admin primero —</option>';
+    if (cur && admins.some(a => a.id === cur)) sel.value = cur;
+  }
+
+  const adminNombre = id => { const a = admins.filter(x => x.id === id)[0]; return a ? a.nombre : id; };
+  $('mz-inv-wrap').innerHTML = invs.length ? `<table class="clean"><thead><tr><th>Clave</th><th>Admin</th><th>Usos</th><th>Caducidad</th><th>Estado</th><th></th></tr></thead><tbody>${invs.map(i => {
+    const vencida = i.expiraEn > 0 && Date.now() > i.expiraEn;
+    const estado = i.revocada ? '<span class="badge b-bad">REVOCADA</span>' : (i.usados >= i.usos ? '<span class="badge b-warn">AGOTADA</span>' : (vencida ? '<span class="badge b-warn">VENCIDA</span>' : '<span class="badge b-ok">VÁLIDA</span>'));
+    const cad = i.expiraEn > 0 ? new Date(i.expiraEn).toLocaleString('es-VE') : '<b>sin caducidad</b>';
+    return `<tr><td style="font-family:Consolas,monospace"><b>${esc(i.code)}</b></td><td>${esc(adminNombre(i.adminId))}</td><td>${i.usados}/${i.usos}</td><td style="color:var(--mut);font-size:12px">${cad}</td><td>${estado}</td><td>${i.revocada ? '' : `<button class="btn-danger-ghost btn-xs" data-mzi="rev" data-code="${esc(i.code)}">Revocar</button>`}</td></tr>`;
+  }).join('')}</tbody></table>` : '<div class="empty">Sin claves de registro. Crea la primera arriba (ej: Caribe12).</div>';
 }
 
 function actualizarBrowserKaUI() {
@@ -822,6 +883,35 @@ $('log-dev').addEventListener('change', cargarLogs);
 $('log-search').addEventListener('input', debounce(pintarLogs, 120));
 $('btn-logs-refresh').addEventListener('click', cargarLogs);
 $('btn-logs-copy').addEventListener('click', () => navigator.clipboard.writeText($('logs-view').textContent).then(() => toast('Logs copiados', 'ok')));
+
+// ---- Pestaña Matriz (Super Admin desde el servidor) ----
+$('btn-mz-nadm').addEventListener('click', async () => {
+  const nombre = $('mz-nadm-nombre').value.trim(), clave = $('mz-nadm-clave').value.trim();
+  if (!nombre || clave.length < 4) return toast('Nombre y clave (mín. 4 caracteres)', 'err');
+  if (await apiPost('/panel/api/madmins', { nombre, clave }, `Admin "${nombre}" creado`)) { $('mz-nadm-nombre').value = ''; $('mz-nadm-clave').value = ''; }
+});
+$('btn-mz-inv').addEventListener('click', async () => {
+  const adminId = $('mz-inv-admin').value;
+  if (!adminId) return toast('Crea primero un administrador', 'err');
+  const code = $('mz-inv-code').value.trim();
+  const usos = parseInt($('mz-inv-usos').value, 10) || 50;
+  const horasRaw = parseInt($('mz-inv-horas').value, 10);
+  const expiraHoras = isFinite(horasRaw) ? Math.max(0, horasRaw) : 0;
+  const j = await apiPost('/panel/api/invitar', { adminId, code: code || undefined, usos, expiraHoras }, code ? `Clave "${code}" creada` : 'Clave generada');
+  if (j) $('mz-inv-code').value = '';
+});
+$('mz-admins-wrap').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-mza]'); if (!b) return;
+  const id = b.dataset.id, nombre = b.dataset.n || '';
+  if (b.dataset.mza === 'susp') { if (confirm(`¿Suspender a ${nombre}? Sus teléfonos quedarán bloqueados.`)) apiPost('/panel/api/madmin', { adminId: id, activo: false }, `${nombre} suspendido`); }
+  else if (b.dataset.mza === 'act') apiPost('/panel/api/madmin', { adminId: id, activo: true }, `${nombre} activado`);
+  else if (b.dataset.mza === 'revclave') { if (confirm(`¿REVOCAR la clave de ${nombre}? Sus teléfonos TAMBIÉN quedarán bloqueados.`)) apiPost('/panel/api/madmin-clave', { adminId: id, accion: 'revocar' }, `Clave de ${nombre} revocada`); }
+  else if (b.dataset.mza === 'reemitir') { const clave = prompt(`🔑 Nueva clave para ${nombre} (mín. 4 caracteres):`, ''); if (clave && clave.trim().length >= 4) apiPost('/panel/api/madmin-clave', { adminId: id, accion: 'reemitir', clave: clave.trim() }, `Clave de ${nombre} cambiada — sus teléfonos quedan activos`); else if (clave !== null) toast('La clave debe tener al menos 4 caracteres', 'err'); }
+});
+$('mz-inv-wrap').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mzi]'); if (!b) return;
+  if (confirm(`¿Revocar la clave "${b.dataset.code}"? Dejará de aceptar registros al instante.`)) apiPost('/panel/api/invitar-revocar', { code: b.dataset.code }, 'Clave revocada');
+});
 
 if (token) fetch(API + '/panel/api/state', { headers: h() }).then(r => r.ok ? iniciar() : logout()).catch(() => {});
 </script>
