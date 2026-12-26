@@ -19,7 +19,7 @@ const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
 const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || 'bdv-manager-2026';
-const MATRIX_PASSWORD = process.env.MATRIX_PASSWORD || 'matriz-2026'; // clave de la Matriz (superadmin)
+const MATRIX_PASSWORD = process.env.MATRIX_PASSWORD || 'Caribe123'; // clave de la Matriz (superadmin)
 const AUTO_APPROVE = (process.env.AUTO_APPROVE || 'true') === 'true';
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
