@@ -1603,13 +1603,17 @@ const server = http.createServer(async (req, res) => {
         for (const id of Object.keys(state.devices)) {
           const d = state.devices[id];
           const vencido = estaVencido(d, ahora);
+          const aOk = adminOk(d.adminId);
           const resumen = Object.assign({}, d, {
             appType: d.appType === 'bdv' ? 'bdv' : 'bot',
             rawDeviceId: d.rawDeviceId || quitarPrefijoBdv(id),
             reportando: d.lastSeen > 0 && (ahora - d.lastSeen) < HEARTBEAT_MS,
             sinReporteMs: d.lastSeen > 0 ? Math.max(0, ahora - d.lastSeen) : 0,
             expired: vencido,
-            effectiveAllowed: !!d.allowed && !vencido,
+            adminId: d.adminId || '',
+            adminNombre: d.adminId ? nombreAdmin(d.adminId) : '',
+            adminOk: aOk,
+            effectiveAllowed: !!d.allowed && !vencido && aOk,
             logCount: Array.isArray(d.logs) ? d.logs.length : 0,
           });
           delete resumen.logs;
