@@ -2315,6 +2315,33 @@ const server = http.createServer(async (req, res) => {
         return enviarJson(res, 200, { ok: true, count });
       }
 
+      // ---- Comando masivo (Admin: todos sus telefonos permitidos; Matriz: todos) ----
+      if (req.method === 'POST' && ruta === '/m/api/masiva-comando') {
+        const j = (await leerJson(req, 4096)) || {};
+        const cmd = String(j.command || 'START').toUpperCase();
+        if (!['START', 'STOP', 'WAKE'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando masivo invalido (START, STOP, WAKE)' });
+        }
+        let monto = Number(j.monto) || 0;
+        if (monto < 0) monto = 0;
+        if (monto > 500) monto = 500;
+        const ahora = Date.now();
+        const objetivo = esMatriz ? Object.values(state.devices) : dispositivosDeAdmin(auth.adminId);
+        let count = 0;
+        let total = 0;
+        for (const d of objetivo) {
+          if (!d || d.appType === 'bdv') continue;
+          total += 1;
+          // solo telefonos con permiso efectivo
+          if (!d.allowed || estaVencido(d, ahora) || !adminOk(d.adminId)) continue;
+          d.pendingCommand = { command: cmd, monto: cmd === 'START' ? monto : 0, commandId: 'mc-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+          marcarDispositivoSucio(d.id, true);
+          count += 1;
+        }
+        agregarEvento('comando', '', { command: cmd, monto: cmd === 'START' ? monto : 0, info: `${esMatriz ? 'Matriz' : 'Admin'} envio ${cmd} masivo a ${count}/${total} telefono(s)` }, 'bot');
+        return enviarJson(res, 200, { ok: true, count, total });
+      }
+
       // ---- Comandos (Admin: suyos; Matriz: cualquiera) ----
       if (req.method === 'POST' && ruta === '/m/api/comando') {
         const j = (await leerJson(req, 8192)) || {};
