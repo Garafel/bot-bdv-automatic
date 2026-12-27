@@ -276,7 +276,7 @@
               <div><label class="fld" for="mz-nadm-nombre">Nombre del admin</label><input type="text" id="mz-nadm-nombre" maxlength="40" placeholder="Ej: Gonzalo"></div>
               <div><label class="fld" for="mz-nadm-clave">Clave (mín. 4)</label><input type="text" id="mz-nadm-clave" placeholder="Ej: MiClave123"></div>
             </div>
-            <div class="row"><button class="btn-primary" id="btn-mz-nadm">➕ Crear administrador</button></div>
+            <div class="row"><button class="btn-primary" id="btn-mz-nadm">➕ Crear administrador</button><button class="btn-ghost" id="btn-mz-limpiar" title="Elimina claves revocadas/vencidas/agotadas y admins sin teléfonos">🧹 Limpiar no usados</button></div>
             <div class="tbl-wrap" id="mz-admins-wrap"><div class="empty">Sin administradores. Crea el primero.</div></div>
           </div>
           <div class="card">
@@ -689,6 +689,7 @@ function pintarMatriz(s) {
       <button class="${a.activo ? 'btn-danger-ghost' : 'btn-ok'} btn-xs" data-mza="${a.activo ? 'susp' : 'act'}" data-id="${esc(a.id)}">${a.activo ? 'Suspender' : 'Activar'}</button>
       <button class="btn-danger-ghost btn-xs" data-mza="revclave" data-id="${esc(a.id)}" data-n="${esc(a.nombre)}">Revocar clave</button>
       <button class="btn-warn btn-xs" data-mza="reemitir" data-id="${esc(a.id)}" data-n="${esc(a.nombre)}">🔑 Cambiar clave</button>
+      <button class="btn-ghost btn-xs" data-mza="del" data-id="${esc(a.id)}" data-n="${esc(a.nombre)}" title="Eliminar admin (solo si no tiene teléfonos)">🗑️</button>
     </div></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin administradores. Crea el primero arriba.</div>';
 
   const sel = $('mz-inv-admin'), cur = sel.value, sig = JSON.stringify(admins.map(a => [a.id, a.nombre]));
@@ -703,7 +704,7 @@ function pintarMatriz(s) {
     const vencida = i.expiraEn > 0 && Date.now() > i.expiraEn;
     const estado = i.revocada ? '<span class="badge b-bad">REVOCADA</span>' : (i.usados >= i.usos ? '<span class="badge b-warn">AGOTADA</span>' : (vencida ? '<span class="badge b-warn">VENCIDA</span>' : '<span class="badge b-ok">VÁLIDA</span>'));
     const cad = i.expiraEn > 0 ? new Date(i.expiraEn).toLocaleString('es-VE') : '<b>sin caducidad</b>';
-    return `<tr><td style="font-family:Consolas,monospace"><b>${esc(i.code)}</b></td><td>${esc(adminNombre(i.adminId))}</td><td>${i.usados}/${i.usos}</td><td style="color:var(--mut);font-size:12px">${cad}</td><td>${estado}</td><td>${i.revocada ? '' : `<button class="btn-danger-ghost btn-xs" data-mzi="rev" data-code="${esc(i.code)}">Revocar</button>`}</td></tr>`;
+    return `<tr><td style="font-family:Consolas,monospace"><b>${esc(i.code)}</b></td><td>${esc(adminNombre(i.adminId))}</td><td>${i.usados}/${i.usos}</td><td style="color:var(--mut);font-size:12px">${cad}</td><td>${estado}</td><td>${i.revocada ? '' : `<button class="btn-danger-ghost btn-xs" data-mzi="rev" data-code="${esc(i.code)}">Revocar</button> `}<button class="btn-ghost btn-xs" data-mzi="del" data-code="${esc(i.code)}" title="Eliminar clave">🗑️</button></td></tr>`;
   }).join('')}</tbody></table>` : '<div class="empty">Sin claves de registro. Crea la primera arriba (ej: Caribe12).</div>';
 }
 async function apiPost(url, body, okMsg) {
@@ -905,10 +906,20 @@ $('mz-admins-wrap').addEventListener('click', async e => {
   else if (b.dataset.mza === 'act') apiPost('/panel/api/madmin', { adminId: id, activo: true }, `${nombre} activado`);
   else if (b.dataset.mza === 'revclave') { if (confirm(`¿REVOCAR la clave de ${nombre}? Sus teléfonos TAMBIÉN quedarán bloqueados.`)) apiPost('/panel/api/madmin-clave', { adminId: id, accion: 'revocar' }, `Clave de ${nombre} revocada`); }
   else if (b.dataset.mza === 'reemitir') { const clave = prompt(`🔑 Nueva clave para ${nombre} (mín. 4 caracteres):`, ''); if (clave && clave.trim().length >= 4) apiPost('/panel/api/madmin-clave', { adminId: id, accion: 'reemitir', clave: clave.trim() }, `Clave de ${nombre} cambiada — sus teléfonos quedan activos`); else if (clave !== null) toast('La clave debe tener al menos 4 caracteres', 'err'); }
+  else if (b.dataset.mza === 'del') { if (confirm(`¿Eliminar al admin ${nombre}? Solo se puede si no tiene teléfonos asignados.`)) apiPost('/panel/api/madmin-eliminar', { adminId: id }, `Admin ${nombre} eliminado`); }
 });
 $('mz-inv-wrap').addEventListener('click', e => {
   const b = e.target.closest('button[data-mzi]'); if (!b) return;
+  if (b.dataset.mzi === 'del') {
+    if (confirm(`¿ELIMINAR la clave "${b.dataset.code}"? Desaparecerá de la lista y ya no podrá usarse.`)) apiPost('/panel/api/invitar-eliminar', { code: b.dataset.code }, 'Clave eliminada');
+    return;
+  }
   if (confirm(`¿Revocar la clave "${b.dataset.code}"? Dejará de aceptar registros al instante.`)) apiPost('/panel/api/invitar-revocar', { code: b.dataset.code }, 'Clave revocada');
+});
+$('btn-mz-limpiar').addEventListener('click', async () => {
+  if (!confirm('¿Eliminar claves revocadas/vencidas/agotadas y admins sin teléfonos asignados?')) return;
+  const j = await apiPost('/panel/api/limpiar', {});
+  if (j) toast(`Limpieza: ${j.claves} clave(s) y ${j.admins} admin(s) eliminados`, 'ok');
 });
 
 if (token) fetch(API + '/panel/api/state', { headers: h() }).then(r => r.ok ? iniciar() : logout()).catch(() => {});
