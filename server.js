@@ -2042,6 +2042,52 @@ const server = http.createServer(async (req, res) => {
         return enviarJson(res, 200, { ok: true });
       }
 
+      if (req.method === 'POST' && ruta === '/panel/api/invitar-eliminar') {
+        const j = (await leerJson(req, 4096)) || {};
+        const code = String(j.code || '');
+        if (!state.invitaciones[code]) return enviarJson(res, 404, { error: 'Invitacion no encontrada' });
+        delete state.invitaciones[code];
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Invitacion eliminada: ${code}` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/madmin-eliminar') {
+        const j = (await leerJson(req, 4096)) || {};
+        const a = state.admins[String(j.adminId || '')];
+        if (!a) return enviarJson(res, 404, { error: 'Admin no encontrado' });
+        const n = dispositivosDeAdmin(a.id).length;
+        if (n > 0) {
+          return enviarJson(res, 400, { error: `El admin tiene ${n} telefono(s) asignado(s). Reasignalos a otro admin antes de eliminarlo.` });
+        }
+        delete state.admins[a.id];
+        for (const code of Object.keys(state.invitaciones)) {
+          if (state.invitaciones[code].adminId === a.id) delete state.invitaciones[code];
+        }
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Admin eliminado: ${a.nombre} (${a.id}) y sus claves` }, 'sistema');
+        return enviarJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && ruta === '/panel/api/limpiar') {
+        const ahora = Date.now();
+        let admins = 0;
+        for (const id of Object.keys(state.admins)) {
+          if (dispositivosDeAdmin(id).length === 0) { delete state.admins[id]; admins += 1; }
+        }
+        let claves = 0;
+        for (const code of Object.keys(state.invitaciones)) {
+          const inv = state.invitaciones[code];
+          const agotada = inv.usados >= inv.usos;
+          const vencida = inv.expiraEn > 0 && ahora > inv.expiraEn;
+          const huerfana = !state.admins[inv.adminId];
+          if (inv.revocada || agotada || vencida || huerfana) { delete state.invitaciones[code]; claves += 1; }
+        }
+        marcarConfigSucia(true);
+        agregarEvento('sistema', '', { info: `[Matriz/Servidor] Limpieza: ${claves} clave(s) y ${admins} admin(s) no usados eliminados` }, 'sistema');
+        return enviarJson(res, 200, { ok: true, claves, admins });
+      }
+
       return enviarJson(res, 404, { error: 'Ruta de panel desconocida' });
     }
 
