@@ -1357,12 +1357,15 @@ const server = http.createServer(async (req, res) => {
 
       const vencido = estaVencido(dev);
       const adminPermitido = adminOk(dev.adminId);
-      const permitido = !!dev.allowed && !vencido && adminPermitido;
+      const sinRegistro = appVersionCode >= 16 && !dev.adminId;
+      const permitido = !!dev.allowed && !vencido && adminPermitido && !sinRegistro;
       const motivo = !adminPermitido
         ? 'Administrador suspendido por la Matriz'
+        : (sinRegistro
+        ? 'Dispositivo no registrado: ingresa tu clave de registro en la app'
         : (!dev.allowed
         ? (dev.reason || 'Acceso revocado por el administrador')
-        : (vencido ? 'Licencia vencida. Contacta al administrador para renovar.' : ''));
+        : (vencido ? 'Licencia vencida. Contacta al administrador para renovar.' : '')));
 
       const respuesta = { allowed: permitido, reason: motivo };
       if (dev.appType === 'bot' && permitido && dev.pendingCommand) {
