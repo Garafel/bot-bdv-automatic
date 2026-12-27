@@ -908,4 +908,10 @@ $('mz-admins-wrap').addEventListener('click', async e => {
 });
 $('mz-inv-wrap').addEventListener('click', e => {
   const b = e.target.closest('button[data-mzi]'); if (!b) return;
-  if (confirm(`¿Revocar la clave "${b.dataset.code}"? Dejará de acepta
+  if (confirm(`¿Revocar la clave "${b.dataset.code}"? Dejará de aceptar registros al instante.`)) apiPost('/panel/api/invitar-revocar', { code: b.dataset.code }, 'Clave revocada');
+});
+
+if (token) fetch(API + '/panel/api/state', { headers: h() }).then(r => r.ok ? iniciar() : logout()).catch(() => {});
+</script>
+</body>
+</html>
