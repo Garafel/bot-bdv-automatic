@@ -1748,8 +1748,8 @@ const server = http.createServer(async (req, res) => {
         if (dev.appType === 'bdv') {
           return enviarJson(res, 400, { error: 'BDV Mod no admite comandos remotos' });
         }
-        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
-          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE', 'MONTO'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE, MONTO)' });
         }
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
@@ -1772,8 +1772,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && ruta === '/panel/api/command-all') {
         const j = (await leerJson(req, 8192)) || {};
         const cmd = String(j.command || '').toUpperCase();
-        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
-          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE', 'MONTO'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE, MONTO)' });
         }
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
@@ -2319,8 +2319,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && ruta === '/m/api/masiva-comando') {
         const j = (await leerJson(req, 4096)) || {};
         const cmd = String(j.command || 'START').toUpperCase();
-        if (!['START', 'STOP', 'WAKE'].includes(cmd)) {
-          return enviarJson(res, 400, { error: 'Comando masivo invalido (START, STOP, WAKE)' });
+        if (!['START', 'STOP', 'WAKE', 'MONTO'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando masivo invalido (START, STOP, WAKE, MONTO)' });
         }
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
@@ -2334,11 +2334,11 @@ const server = http.createServer(async (req, res) => {
           total += 1;
           // solo telefonos con permiso efectivo
           if (!d.allowed || estaVencido(d, ahora) || !adminOk(d.adminId)) continue;
-          d.pendingCommand = { command: cmd, monto: cmd === 'START' ? monto : 0, commandId: 'mc-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+          d.pendingCommand = { command: cmd, monto: (cmd === 'START' || cmd === 'MONTO') ? monto : 0, commandId: 'mc-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
           marcarDispositivoSucio(d.id, true);
           count += 1;
         }
-        agregarEvento('comando', '', { command: cmd, monto: cmd === 'START' ? monto : 0, info: `${esMatriz ? 'Matriz' : 'Admin'} envio ${cmd} masivo a ${count}/${total} telefono(s)` }, 'bot');
+        agregarEvento('comando', '', { command: cmd, monto: (cmd === 'START' || cmd === 'MONTO') ? monto : 0, info: `${esMatriz ? 'Matriz' : 'Admin'} envio ${cmd} masivo a ${count}/${total} telefono(s)` }, 'bot');
         return enviarJson(res, 200, { ok: true, count, total });
       }
 
@@ -2352,8 +2352,8 @@ const server = http.createServer(async (req, res) => {
           return enviarJson(res, 403, { error: 'No es tu dispositivo' });
         }
         if (dev.appType === 'bdv') return enviarJson(res, 400, { error: 'BDV Mod no admite comandos' });
-        if (!['START', 'STOP', 'WAKE', 'UPDATE'].includes(cmd)) {
-          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE)' });
+        if (!['START', 'STOP', 'WAKE', 'UPDATE', 'MONTO'].includes(cmd)) {
+          return enviarJson(res, 400, { error: 'Comando invalido (START, STOP, WAKE, UPDATE, MONTO)' });
         }
         let monto = Number(j.monto) || 0;
         if (monto < 0) monto = 0;
